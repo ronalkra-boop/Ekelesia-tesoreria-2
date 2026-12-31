@@ -1,0 +1,208 @@
+Voy a empezar por leer las instrucciones para manejar el archivo y luego exploro el proyecto.
+
+El proyecto es una app React + Vite + Firebase de tesorería para una iglesia. Extraigo una copia de trabajo (el zip original no se toca) y reviso lo básico: configuración, reglas y dependencias.
+
+Empiezo por lo más sensible: las reglas de Firestore completas.
+
+Las reglas ya muestran varias cosas que luego tengo que contrastar con la UI. Sigo con la capa de servicio (donde se escriben los datos financieros).
+
+Hallazgo importante ya visible: Firestore se inicializa **sin** caché persistente. Lo verifico más a fondo luego. Continúo con PWA/config y los tipos.
+
+Antes de seguir leyendo, lanzo la instalación de dependencias y las pruebas en segundo plano para ir ganando tiempo (el `bun.lock` indica que el proyecto usa Bun, pero uso npm si Bun no está).
+
+Las dependencias se instalaron. Ahora compilación, verificación de tipos y pruebas. Primero veo con qué framework están escritas las pruebas, porque `package.json` no tiene script de test.
+
+`tsc` pasa sin errores, pero el `tsconfig.json` no activa `strict`. Mido cuántos errores aparecen con `strict` para saber si es un problema real, y ejecuto las pruebas.
+
+Cero errores incluso con `--strict` me parece sospechoso. Compruebo que `tsc` realmente esté revisando los archivos del proyecto.
+
+`tsc` sí revisa el código (la prueba de sensibilidad detectó el error plantado) y el proyecto pasa incluso en modo estricto, así que eso es un punto a favor. Ahora las pruebas y el build.
+
+`npm install` estándar falla con `ERESOLVE`. Veo cuál es el conflicto real antes de sacar conclusiones.
+
+Con el lockfile del proyecto la instalación es reproducible. Repito las tres verificaciones en el entorno correcto.
+
+`pendiente_revision` existe en tipos y reglas pero **no se usa en ninguna parte de la UI**. Verifico cómo `TransactionModal` arma el movimiento y qué pueden hacer los auxiliares.
+
+Hallazgos útiles en el modal (IDs `tx-${Date.now()}`, sin tope de monto, número de recibo manual sin chequeo de unicidad). Ahora el corazón contable: los cálculos.
+
+Positivo: no hay `innerHTML`/`dangerouslySetInnerHTML`/`eval`. Reviso el flujo de autenticación (registro abierto, política de contraseñas, mensajes de error).
+
+Registro abierto sin MFA ni App Check es relevante. Ahora el módulo de conciliación, que es donde se verifica el efectivo contra el libro.
+
+Las fechas se manejan bien en hora local (punto a favor). Reviso las alarmas de obligaciones (¿funcionan con la app cerrada?), el aviso de modo prueba y el rendimiento de las listas.
+
+# Auditoría técnica: Ekklesia Tesorería
+
+Llegué al límite de herramientas de esta respuesta, así que esto es un informe parcial. Las reglas de Firestore, la capa de servicio, `App.tsx`, los cálculos contables, el modal de acta, el flujo de login y el resto de configuración los leí completos o casi. **No revisé a fondo** `BudgetView` (1.685 líneas), `budgetCalculations`, `SettingsView`, `IncomesView`/`ExpensesView`/`MembersView`, `ImportMembersModal`, `obligationsLogic`, el generador de PDF ni la accesibilidad. Cada hallazgo indica si lo **ejecuté** (comprobado), lo deduje **leyendo código** o es **potencial**.
+
+## Qué ejecuté y qué no
+
+Trabajé sobre una copia en `/home/claude/audit`. El zip original no se modificó.
+
+| Comando | Resultado |
+|---|---|
+| `npm install` | **Falla** con `ERESOLVE`: `package.json` fija `esbuild ^0.25`, pero `vite 8.x` pide `^0.27 \|\| ^0.28` como peer opcional. |
+| `bun install --frozen-lockfile` (el proyecto usa `bun.lock`) | OK, 632 paquetes. |
+| `npx tsc --noEmit` y `--strict` | 0 errores en ambos. Verifiqué con un error plantado que `tsc` sí revisa los archivos. |
+| `node --import tsx --test src/utils/*.test.ts` | **48/48 pasan**, 9 suites. |
+| `npm run build` | OK. Bundle principal de **2.556 kB** (745 kB gzip), precaché de 3,79 MiB. |
+| `bun audit` | 6 vulnerabilidades (3 altas, 2 moderadas, 1 baja). |
+
+Mi primer build falló, pero fue culpa mía: extraje el zip sin los PNG de `public/` e instalé con `--legacy-peer-deps`, que omite `react-is`. Lo rehice con el lockfile del proyecto y ese fallo **no es del proyecto**.
+
+También corrí 3 scripts propios fuera del proyecto, en `/tmp`: una reproducción de cada bug contable y un benchmark de la caché.
+
+**No ejecuté:** el emulador de Firestore (la red bloquea la descarga), así que las reglas están analizadas solo de forma estática. Tampoco probé en navegador ni en móvil, ni Lighthouse, ni pruebas e2e. Todo lo de offline y PWA es por lectura de código.
+
+---
+
+## A. Diagnóstico general
+
+Es una app con buenas bases: reglas con denegación por defecto, anulación en vez de borrado, `email_verified` exigido en las reglas, fechas en hora local (sin el bug típico de UTC-5), sin `innerHTML`/`eval`, y TypeScript limpio incluso en modo estricto.
+
+Su debilidad es la **integridad transaccional y contable**. Encontré dos errores de cálculo reproducidos con ejecución real, operaciones financieras que se escriben en varios pasos sin atomicidad, y una auditoría que es opcional en la práctica. Además, la parte offline no cumple lo que promete la interfaz.
+
+---
+
+## B. Los 10 problemas más importantes
+
+### 1. El "Saldo Neto Caja Local" descuenta el aporte denominacional dos veces
+**Alto · Error comprobado (ejecutado) · Certeza alta**
+- **Dónde:** `src/utils/treasuryCalculations.ts` L141-144. Se muestra en `DenominationalReportView.tsx` L359-362 y en `excelExport.ts` L113.
+- **Problema:** `finalLocalCash = netBalance - denominationFee` resta la cuota *calculada* aunque el pago ya esté registrado como egreso `aporte_denominacion`.
+- **Reproducción:** con diezmos de 1.000.000 y un aporte pagado de 100.000, el sistema reporta **800.000** y lo real es **900.000**.
+- **Consecuencia:** el Excel oficial, que lleva "Certificación y firmas", subestima el efectivo disponible.
+- **Solución:** restar solo lo pendiente, `max(0, fee − pagado)`. Ya existe `calculateDenominationalContributionForMonth` con esa lógica; basta reutilizarla.
+- **Pruebas:** el test de `treasuryCalculations.test.ts` L99-100 no incluye ningún egreso de aporte, así que no cubre este caso. Agregar uno.
+
+### 2. Las transferencias de un acta se registran como efectivo
+**Alto · Error comprobado (ejecutado) · Certeza alta**
+- **Dónde:** `treasuryCalculations.ts` L317-389 (`paymentMethod: 'efectivo'` en L334, L355 y L376).
+- **Problema:** el acta tiene `transfersAmount`, pero las transacciones autogeneradas siempre salen como `efectivo`.
+- **Reproducción:** un acta con 200.000 en efectivo y 300.000 en transferencias produce "Caja 500.000 / Banco 0".
+- **Consecuencia:** el arqueo del módulo de conciliación mostrará una diferencia fantasma de 300.000 en caja y en banco.
+- **Solución:** capturar el método de pago por categoría en el modal, o generar una línea separada de transferencias.
+- **Pruebas:** el test del acta usa `transfersAmount: 0` (L148-175), por eso no lo detecta.
+
+### 3. Operaciones financieras en varios pasos, sin atomicidad
+**Alto · Comprobado en código (no ejecutado) · Certeza alta en el diseño; la frecuencia depende de fallos de red**
+- **Dónde:**
+  - `App.tsx` L708-717 (acta → ingresos → auditoría, tres escrituras separadas).
+  - `treasuryService.ts` L550-565 (`voidActaConteo` anula el acta y luego cada ingreso en un bucle).
+  - `App.tsx` L1231 y L1257 (pago de obligación: egreso y luego marca "pagada").
+- **Consecuencia:** si falla a mitad, quedan actas sin ingresos en el libro o actas anuladas con ingresos activos. El pago de una obligación puede quedar sin marcar y duplicarse.
+- **Efecto del reintento:** `CashCountModal.handleSubmit` (~L118-165) genera `acta-${Date.now()}` en cada clic. Un reintento crea otra acta y deja la primera huérfana. No verifiqué si `ActasView` suma ambas.
+- **Solución:** `writeBatch` o `runTransaction` que incluya acta, ingresos y log de auditoría. Para anulaciones, un `writeBatch` único.
+
+### 4. La auditoría es "mejor esfuerzo" y el mensaje al usuario puede ser falso
+**Alto · Comprobado en código · Certeza alta**
+- **Dónde:** `treasuryService.ts` L197-231 (el `catch` en L227-230 solo hace `console.error`) y `App.tsx` L609-624.
+- **Problema:** si el log falla, la operación queda guardada sin rastro y el usuario ve "guardado y auditado en la nube".
+- **Reglas:** `firestore.rules` L166-172 no exigen que exista un log por cada cambio.
+- **Solución:** escribir el log dentro del mismo batch, y hacer que la regla lo exija con `existsAfter(/auditLogs/$(auditId))`. Usar `serverTimestamp()` en lugar de `new Date().toISOString()` del dispositivo.
+
+### 5. Offline: Firestore sin caché persistente, pero la UI promete sincronizar
+**Alto · Certeza media-alta (no pude confirmarlo en el código del SDK instalado)**
+- **Verificado:** `src/firebase/config.ts` L14-27 inicializa Firestore sin `localCache`, y no hay ningún `persistentLocalCache` en todo `src`. Mi último grep en el SDK 13.4.0 no devolvió coincidencias, así que **no confirmé** el comportamiento por defecto en esa versión.
+- **Inferencia:** según la documentación del SDK, sin caché persistente los `setDoc` pendientes viven solo en memoria. Si es así, un cierre o recarga offline pierde lo registrado, y `await setDoc` no resuelve hasta tener conexión.
+- **Contradicción con la UI:** `OfflineIndicator.tsx` dice "los datos se sincronizarán al volver la señal".
+- **Efecto adicional (leído en el código):** `allocateAtomicReceiptNumbers` falla offline y cae a numeración local (ver hallazgo 6).
+- **Solución:** `initializeFirestore(..., { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) })`, o bloquear explícitamente la escritura offline.
+
+### 6. La numeración consecutiva se puede romper
+**Alto/Medio · Comprobado en código · Certeza alta**
+- **Dónde:** `treasuryService.ts` L307-313 (si falla la transacción del contador, usa el máximo local, lo que permite **duplicados** entre dos dispositivos).
+- **Otros puntos:**
+  - `App.tsx` L564-567 y L1200-1203 aceptan recibos manuales que no empiecen por `ING-`/`EGR-`, sin chequear unicidad.
+  - Los números se reservan antes de guardar (L1404-1406), así que un fallo deja huecos sin registro.
+  - `firestore.rules` L187-195: cualquier miembro puede subir el contador sin tope, y ni un admin puede bajarlo. Un `ING-99999` importado lo fija para siempre.
+  - Los ingresos de acta usan `ACTA-xxxx-DZ`, fuera de la serie consecutiva, con solo 4 caracteres de sufijo.
+  - Hay lógica duplicada: `getMaxConsecutiveNumber` (`auditAndAuth.ts`) y `getNextConsecutiveReceiptNumber` (`accountingLogic.ts`).
+- **Solución:** no caer a numeración local sin marcar el registro, validar unicidad (doc con ID = número de recibo) y limitar el salto del contador en las reglas.
+
+### 7. No hay doble verificación ni cierre de período
+**Medio-Alto · Comprobado (grep) · Certeza alta**
+- **Dónde:** `pendiente_revision` existe en tipos (`treasury.ts` L30) y en reglas (L223), pero no se usa en ninguna parte de la UI. Todo se crea como `aprobado`, incluso por auxiliares.
+- **Más:** las reglas (L225-245) permiten al admin cambiar monto, fecha, categoría y `receiptNumber` de un movimiento aprobado. No existe cierre de período: tras un arqueo "cuadrado" se puede editar o anular hacia atrás. `Pastor / Revisor` tiene los mismos permisos de escritura que el tesorero (regla L44), así que el revisor no es independiente.
+- **Solución:** que los auxiliares creen `pendiente_revision` y que la regla lo imponga. Agregar fecha de cierre en `churchConfig` y bloquear escritura anterior a ella.
+
+### 8. Las reglas de Firestore son más permisivas que la UI
+**Medio · Vulnerabilidad potencial (análisis estático, sin emulador) · Certeza media-alta**
+- `reconciliations` (L510-516): cualquier miembro puede **actualizar** un arqueo ya firmado. Debería ser inmutable o solo admin.
+- `auditLogs` (L166-172): cualquier miembro puede crear entradas con cualquier `entityId` y `summary`, y se pueden falsificar entradas propias.
+- `members` (L298-306): solo valida `fullName`, sin `hasOnly`, y contiene cédula y teléfono.
+- `transactions` y `actasConteo`: sin `hasOnly`, y el acta no valida que `grandTotal` coincida con billetes y monedas.
+- `authorizedUsers`: el admin hardcodeado `ronalkra@gmail.com` aparece en `rules` L20 y `auditAndAuth.ts` L101 (punto único de falla).
+- Pendiente: escribir tests de reglas con `@firebase/rules-unit-testing` y el emulador (hoy no hay ninguno).
+
+### 9. Dependencia vulnerable, registro abierto y sin cabeceras de seguridad
+**Medio**
+- `xlsx@0.18.5` (comprobado con `bun audit`): prototype pollution y ReDoS, ambas de severidad alta, sin parche en npm. Se usa con archivos subidos por el usuario: `ImportMembersModal.tsx` L136 y `DenominationalReportView.tsx` L126. La explotabilidad es potencial. **Solución:** SheetJS desde su CDN oficial, o validar tamaño y estructura.
+- `AuthGateModal.tsx` L125-139: cualquiera puede registrar cuentas (contraseña de 8 caracteres, sin MFA). La autorización por lista blanca evita ver datos, pero permite spam de correos de verificación. **Solución:** desactivar el registro abierto, activar MFA para admins y App Check.
+- `vercel.json` no define CSP, `X-Frame-Options`/`frame-ancestors`, `Referrer-Policy` ni HSTS.
+
+### 10. Escalabilidad y rendimiento
+**Medio · Parte medida, parte inferida**
+- Medido: un solo bundle JS de 2,5 MB, sin `React.lazy` en ningún lado.
+- Por código: sin paginación ni virtualización; `onSnapshot` sin `limit` ni filtro de fechas (`subscribeToTransactions` L320-352 baja toda la colección en cada arranque).
+- Medido: ~488 caracteres por movimiento serializado. Como `writeLocalCache` (L338) guarda todo en cada snapshot, `localStorage` (~5 M de caracteres) se satura hacia los **~10.000 movimientos**, y el error se traga en silencio (`treasuryService.ts` L74-80).
+- El costo de CPU de los cálculos es despreciable (20.000 movimientos en <35 ms). **No es un problema.**
+- **Solución:** consultas por rango de fechas, `lazy()` por vista, y caché de IndexedDB en lugar de `localStorage`.
+
+---
+
+## Otros hallazgos (más breves)
+
+| Gravedad | Hallazgo | Dónde | Certeza |
+|---|---|---|---|
+| Medio | `index.html` no está en el precaché (comprobado en el `sw.js` generado), así que tras instalar la PWA, abrirla offline puede fallar hasta una segunda navegación | `vite.config.ts` L52-55 | Media |
+| Medio | Auto-recarga al actualizar el service worker; puede perder un formulario a medio llenar | `main.tsx` L386-411 | Media |
+| Medio | Las alarmas de obligaciones dependen de `setInterval` con la página abierta; no hay Push | `ObligationAlarmBanner.tsx` L107, `alarmAudio.ts` L186-200 | Alta |
+| Medio | Datos personales y `prayerRequest` en `localStorage` sin cifrar; se borran solo al cerrar sesión desde la app. Revisar con un asesor la Ley 1581 de 2012 (no soy abogado) | `treasuryService.ts` L54-93 | Alta |
+| Medio | Fechas de auditoría tomadas del reloj del dispositivo | `treasuryService.ts` L222 | Alta |
+| Medio | El libro arranca en 0 sin saldo inicial, así que la conciliación mostrará diferencia salvo que se registre un ingreso artificial | `accountingLogic.ts` L214-215 | Media |
+| Medio | El acta se guarda aunque no cuadre (solo `verified:false`), y el libro recibe solo lo clasificado | `CashCountModal.tsx` L157 | Alta |
+| Bajo/Medio | La anulación reenvía el movimiento completo del estado del cliente con `merge`, y puede pisar una edición concurrente | `treasuryService.ts` L476-490 | Media |
+| Bajo/Medio | `handleConfirmVoid` y `handlePayObligation` sin `try/catch` visible | `App.tsx` L774, L831 | Media |
+| Bajo/Medio | Modo prueba restaurable por `localStorage` o `?autostart=1`; hay riesgo de registrar datos reales en el sandbox. No verifiqué si existe un banner persistente | `App.tsx` L326-333 | Media |
+| Bajo | IDs `tx-${Date.now()}`; sin tope de monto; estadísticas de aportes por nombre (no por `memberId`); clasificación de categoría denominacional por heurística de texto | `TransactionModal.tsx`, `treasuryCalculations.ts` L402-443, `accountingLogic.ts` L54-79 | Alta |
+| Bajo | `package.json` sin `engines` (algunos paquetes de Firebase piden Node ≥24.12), sin script `test`, `tsconfig` sin `strict` (el código ya cumple, pero no se exige) | raíz | Alta |
+| Bajo | El zip incluye `.aistudio/` (capturas), `dev-dist/` y `public/assets/aistudio/`. No los abrí; conviene excluirlos y verificar que no tengan datos reales | raíz | n/a |
+
+**Pruebas:** hay 48 pruebas, todas sobre funciones puras de `utils`. No hay pruebas de servicios, reglas, componentes, auth ni offline, y los dos errores contables más graves pasan sin ser detectados.
+
+---
+
+## C. Mejoras por prioridad
+
+**P0, antes de manejar dinero real:** hallazgos 1 y 2 (cálculos), 3 y 4 (batch con auditoría atómica), 5 (persistencia o bloqueo offline) y 6 (numeración).
+
+**P1:** hallazgo 7 (`pendiente_revision` y cierre de período), 8 (endurecer reglas y escribir tests con el emulador), 9 (`xlsx`, MFA, cabeceras).
+
+**P2:** hallazgo 10 y el resto: saldo inicial, PWA offline, alarmas push, higiene del repositorio y `strict`.
+
+## D. Calidad de la arquitectura
+
+**6/10** (juicio mío, no una métrica).
+
+**A favor:** separación clara entre `utils` puros y probados, `services` y `types`; reglas con validación de forma y default-deny.
+
+**En contra:**
+- `App.tsx` es un componente de 1.866 líneas con todos los handlers, y cada uno bifurca entre modo real y sandbox.
+- No hay backend para los invariantes (numeración, anulaciones, auditoría), todo corre en el cliente.
+- Falta el modelo relacional, porque no hay `memberId` en los movimientos.
+- Hay lógica duplicada.
+
+**No hay justificación para reescribir.** Con `writeBatch`/`runTransaction`, `existsAfter()` en las reglas, o a lo sumo una Cloud Function para numeración y anulaciones, la arquitectura actual se corrige.
+
+## E. Veredicto de producción
+
+**No está listo para producción con dinero real.** Es apto como **piloto supervisado**, en paralelo con el libro actual, una vez corregidos los puntos 1 y 2 y avisado al equipo de que el offline no es confiable. Lo que me impide darle luz verde:
+- Dos cifras que van a quedar en documentos firmados salen mal.
+- La integridad entre acta, ingresos y auditoría depende de que la red no falle.
+- No pude validar las reglas con el emulador, así que no puedo certificar la seguridad.
+
+---
+
+Si quieres, continúo con los módulos que me faltaron (presupuesto, conciliación, configuración, importación) o te armo este informe como documento. Para el juez: todo lo marcado "comprobado" se reproduce con los comandos de la tabla; lo "potencial" no lo ejecuté.

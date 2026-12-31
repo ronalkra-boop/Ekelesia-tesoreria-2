@@ -1,0 +1,344 @@
+Analyzed BudgetView.tsx:L1-800
+Analyzed BudgetView.tsx:L801-1600
+Analyzed ObligationsView.tsx:L1-596
+Analyzed ObligationModal.tsx:L1-526
+Analyzed PayObligationModal.tsx:L1-283
+Analyzed ObligationAlarmBanner.tsx:L1-365
+Analyzed MembersView.tsx:L1-647
+Analyzed ImportMembersModal.tsx:L1-560
+Analyzed SettingsView.tsx:L1-719
+Analyzed CategoriesManagerSection.tsx:L1-434
+
+Terminé de auditar todos los módulos visuales, de importación/exportación Excel, presupuestos, obligaciones, membresía y configuración. Paso ahora a revisar la suite completa de pruebas unitarias, los componentes auxiliares (PWA, recuperación ante fallos, límites de error) y ejecutar las validaciones técnicas disponibles sin modificar ningún archivo del proyecto.
+
+Analyzed App.tsx:L1801-1866
+Analyzed BudgetView.tsx:L1601-1685
+Analyzed ErrorBoundary.tsx:L1-84
+Analyzed FeedbackUI.tsx:L1-184
+Analyzed OfflineIndicator.tsx:L1-23
+Analyzed PWAInstallButton.tsx:L1-237
+Analyzed UserManualView.tsx:L1-244
+Analyzed ChurchMoneyLogo.tsx:L1-96
+Analyzed useOnlineStatus.ts:L1-22
+Analyzed usePWAInstall.ts:L1-110
+Ran check runtime versions and execute unit tests · Exited with code 1
+Analyzed tsconfig.json:L1-28
+Analyzed .env.example:L1-9
+Analyzed README.md:L1-20
+Analyzed firebase-blueprint.json:L1-269
+Analyzed accountingLogic.test.ts:L1-207
+Analyzed auditAndAuth.test.ts:L1-150
+Analyzed bootRecovery.test.ts:L1-60
+Analyzed budgetCalculations.test.ts:L1-294
+Analyzed dateFilters.test.ts:L1-46
+Analyzed firestoreSanitizer.test.ts:L1-57
+Analyzed obligationsLogic.test.ts:L1-159
+Analyzed sandboxData.test.ts:L1-128
+Analyzed treasuryCalculations.test.ts:L1-269
+Ran run TypeScript compiler check against tsconfig.json · Exited with code 1
+Ran inspect effective TypeScript config and artifact sizes
+
+He completado la revisión del 100 % de los archivos fuente y de pruebas, así como las validaciones de configuración de TypeScript y ejecución disponible en el entorno. A continuación presento el informe completo de auditoría técnica y contable estructurado según todos los criterios solicitados.
+
+# Auditoría Técnica y Contable Integral — Proyecto *Ekklesia Tesorería*
+
+> **Restricción cumplida:** Ningún archivo del proyecto fue modificado durante esta auditoría. Todo el análisis se realizó en modo de solo lectura sobre el paquete `ekklesia-tesoreria.zip` extraído íntegramente (63 archivos fuente/configuración/pruebas + reglas de Firestore + activos).
+
+---
+
+## Verificación Ejecutada vs. Análisis Estático
+
+Siguiendo el criterio de transparencia metodológica, se distingue exactamente qué se ejecutó en consola y qué proviene de inspección estática exhaustiva del 100 % del código fuente:
+
+1. **Extracción e inventario completo del repositorio:** Se inspeccionaron todos los archivos de `src/`, `firestore.rules`, `firebase-blueprint.json`, `vite.config.ts`, `vercel.json`, `tsconfig.json`, `package.json` e `index.html`.
+2. **Ejecución de pruebas unitarias con Node.js (`v24.20.0`):**
+   - **Comando ejecutado:** `node --test src/utils/*.test.ts`
+   - **Resultado real:** `pass: 3`, `fail: 8` (código de salida `1`).
+   - **Causa comprobada:** Únicamente pasó [firestoreSanitizer.test.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/firestoreSanitizer.test.ts#L1-L57) (3 tests) porque su módulo importado no tiene sub-importaciones sin extensión. Los otros 8 archivos de prueba fallan en el cargador nativo ESM de Node 24 con `ERR_MODULE_NOT_FOUND` al importar módulos internos sin extensión `.ts` (p. ej. `from '../types/treasury'`), requieren un *loader* como `tsx` o `bun test`, y [package.json](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/package.json#L6-L13) **no define ningún script `"test"`**.
+3. **Inspección del compilador TypeScript (`tsc`):**
+   - **Comandos ejecutados:** `tsc --noEmit -p tsconfig.json` y `tsc --showConfig -p tsconfig.json`
+   - **Resultado real:** En el archivo `.zip` (que no incluye `node_modules` instalados), `tsc --noEmit` reporta `TS2688` por ausencia local de `vite/client` y `vite-plugin-pwa/client`; mientras que `tsc --showConfig` confirmó de forma determinista tres defectos reales de configuración en [tsconfig.json](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/tsconfig.json#L1-L28): **`strict` está desactivado**, `"types": ["vite/client", "vite-plugin-pwa/client"]` excluye `@types/node` (pese a que `vite.config.ts` y los 9 archivos `*.test.ts` entran en la compilación y usan `fs`, `path`, `process`, `node:test`), y los archivos generados de `dev-dist/*.js` están incluidos en el programa de TypeScript.
+4. **Compilación Vite (`vite build`) y emulador de Firestore:** Analizados de forma estática por no instalar paquetes ni modificar el árbol del proyecto.
+
+---
+
+## Matriz de Concordancia: Permisos de Interfaz (`UI`) vs. Reglas `firestore.rules`
+
+| Colección / Acción | Interfaz (`App.tsx` y vistas) | Regla en `firestore.rules` | ¿Coinciden? | Riesgo / Discrepancia exacta |
+| :--- | :--- | :--- | :---: | :--- |
+| `transactions` — Crear | Todos los roles autorizados | `isAuthorizedMember()` | Parcial | UI valida `amount > 0`; `firestore.rules` acepta `amount >= 0`, sin tope superior (`Infinity`) y **sin `hasOnly()`** (inyección de campos arbitrarios). |
+| `transactions` — Importar Excel | **Visible y ejecutable por Auxiliares** (`DenominationalReportView`) | `create: if isAuthorizedMember()`, `update: if isAdmin()` | **NO** | Auxiliares pueden inyectar lotes masivos de movimientos con `IMP-X` sin pasar por el contador atómico ni generar `auditLogs`. |
+| `transactions` — Editar / Anular | Solo Admin (`canAdmin`) | `update: if isAdmin() && status != 'anulado'` | Parcial | En una edición normal (`status == 'aprobado'`), un Admin puede sobrescribir monto, fecha, categoría y tercero sin que `firestore.rules` exija un documento en `auditLogs`. |
+| `actasConteo` — Crear / Actualizar | Crear: todos. Anular: Admin (`canAdmin`). No hay UI de edición | `create: if isAuthorizedMember()`, `update: if isAdmin()` | **NO** | `update` en `firestore.rules` **no restringe campos** ni usa `hasOnly()`: un Admin puede alterar `grandTotal`, `bills`, `coins` o firmantes de un acta activa sin anularla. |
+| `reconciliations` — Crear / Editar | Crear: todos. No existe UI de edición | `create, update: if isAuthorizedMember()` | **NO (Crítico)** | Un **Auxiliar** puede hacer `update` directo en Firestore y **sobrescribir cualquier acta histórica firmada de Arqueo y Conciliación** (`status`, `physicalCashTotal`, `fiscalName`). |
+| `reconciliations` — Eliminar | Botón `Trash2` visible para todos; `App.tsx` bloquea si `!canAdmin` | `delete: if isAdmin()` | **NO (Contable)** | Permite **borrado físico permanente** (`deleteDoc`) de actas de auditoría fiscal sin `soft-void` y **sin escribir en `auditLogs`**. |
+| `obligations` — Crear / Editar / Pagar / Desmarcar | Todos los roles (incluidos Auxiliares) | `create, update: if isAuthorizedMember()` | Sí (Inseguro) | Un Auxiliar puede cambiar el salario pastoral o arriendo en `obligations`, o desmarcar un pago ya asentado provocando doble pago, **sin rastro en `auditLogs`**. |
+| `obligations` / `members` — Eliminar | Botón `Trash2` renderizado a Auxiliares (falla al hacer clic) | `delete: if isAdmin()` | Desajuste UX | `MembersView` y `ObligationsView` no reciben `canAdmin`, mostrando controles destructivos que fallan con error al pulsarlos. |
+| `counters/receipts` — Actualizar | Automático vía `allocateAtomicReceiptNumbers` | `update: if isAuthorizedMember()` (`>=` anterior) | **Peligroso** | Cualquier Auxiliar puede inflar `lastIncomeNumber` a `999999999` y **ni siquiera un Admin puede reducirlo ni borrarlo** (`delete: if false`). |
+| Rol `Pastor / Revisor` (`pastor`) | `canAdmin = true` (acceso total de escritura/anulación/config) | `isAdmin() == true` | Contradice dominio | Viola la **Segregación de Funciones** y contradice el propio Manual PDF: el Revisor Fiscal tiene permisos para crear, editar y anular registros y cambiar usuarios. **No existe rol de solo lectura.** |
+
+---
+
+## Hallazgos Técnicos y Contables Detallados (Evaluación de las 12 Áreas)
+
+### Áreas 5 y 6: Integridad de Operaciones Financieras y Exactitud de Cálculos Contables
+
+#### Hallazgo H-01 — Doble descuento del aporte denominacional (10 %) al calcular el Saldo Neto Caja Local
+- **Tipo:** Error comprobado
+- **Gravedad:** **Crítico**
+- **Ubicación:** `src/utils/`[treasuryCalculations.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/treasuryCalculations.ts#L118-L145) (líneas 118–145); impacta `src/components/`[DenominationalReportView.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/components/DenominationalReportView.tsx#L352-L367) (líneas 352–367) y `src/utils/`[excelExport.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/excelExport.ts#L106-L114) (líneas 106–114).
+- **Explicación:** En `calculateTreasurySummary()`, `totalExpenses` suma todos los egresos activos sin excepción —incluidos los pagos reales registrados bajo la categoría `'aporte_denominacion'` (o sus variantes del 5 % circuito / 5 % misión)— y calcula `netBalance = totalIncomes - totalExpenses`. Acto seguido, en las líneas 143–144 calcula `denominationFee = Math.round(tithesAndOfferingsBase * (safePercent / 100))` y resta el 100 % de `denominationFee` **por segunda vez**: `finalLocalCash = netBalance - denominationFee`. Curiosamente, `calculateDenominationalContributionForMonth()` en [accountingLogic.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/accountingLogic.ts#L108-L138) (líneas 108–138) sí rastrea `alreadyPaidAllDenominational`, pero `calculateTreasurySummary()` lo ignora por completo. Incluso los datos semilla de `sandboxData.ts` (líneas 195–202) incluyen egresos `aporte_denominacion`, sufriendo este doble descuento de fábrica.
+- **Consecuencias reales:** Tan pronto la tesorería paga el aporte mensual a la sede nacional y asienta el comprobante de egreso, el **Informe Denominacional** y el **Excel Oficial (`Resumen_Balance`)** descuentan ese 10 % dos veces (20 % en total), reportando un `Saldo Neto Disponible en Caja Local` falsamente inferior o en déficit inexistente ante la congregación y el presbiterio.
+- **Propuesta de solución:** En `calculateTreasurySummary()`, identificar cuánto del aporte denominacional del período ya fue pagado mediante `isDenominationalContributionCategory(exp.category, label)` (`alreadyPaidDenomination`), exponer `pendingDenominationFee = Math.max(0, denominationFee - alreadyPaidDenomination)`, y definir `finalLocalCash = netBalance - pendingDenominationFee` (desglosando en el reporte *"Aporte causado"*, *"Aporte ya girado en egresos"* y *"Aporte pendiente por girar"*).
+- **Nivel de certeza:** **100 % (Comprobado matemáticamente en el código).**
+
+---
+
+#### Hallazgo H-02 — Imputación errónea de transferencias bancarias como efectivo físico en Actas de Conteo y dilema de doble contabilización
+- **Tipo:** Error comprobado
+- **Gravedad:** **Crítico**
+- **Ubicación:** `src/utils/`[treasuryCalculations.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/treasuryCalculations.ts#L241-L247) (líneas 241–247 y 317–389) y `src/components/`[CashCountModal.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/components/CashCountModal.tsx#L54-L55) (líneas 54, 405–421 y 542–553).
+- **Explicación:**
+  1. En `calculateCashCountSummary()`, `grandTotal = totalCash + safeTransfers` exige que `totalDiezmos + totalOfrendas + totalEspeciales === grandTotal` (efectivo + transferencias) para dar el acta por cuadrada (`isBalanced`). Sin embargo, `buildActaAutoTransactions()` crea hasta 3 transacciones (`tx-${acta.id}-diezmo`, `-ofrenda`, `-especial`) forzando en las tres **`paymentMethod: 'efectivo'`** (líneas 334, 355 y 376).
+  2. Además, `autoCreateTransactions` viene marcado `true` por defecto y registra montos globales a nombre de `'Sobres de Diezmo (Arqueo de Culto)'`. Si luego el auxiliar digita los sobres individuales de diezmo en `IncomesView` o `BatchIncomeModal` para expedir recibos y certificados anuales por miembro, **los ingresos del culto se duplican al 200 %**. Si no los digita individualmente, ningún miembro acumula aportes en `MembersView`.
+- **Consecuencias reales:** Cada transferencia reportada en un Acta de Conteo infla el saldo teórico de **Caja (Efectivo)** y subestima **Bancos**. Al abrir `ReconciliationView`, el sistema acusa un **faltante de efectivo en caja fuerte** exactamente igual a las transferencias bancarias recibidas, rompiendo la conciliación fiscal.
+- **Propuesta de solución:**
+  1. Separar en el modelo `ActaConteo` o en `buildActaAutoTransactions()` la porción en efectivo vs. transferencia por rubro (o registrar las transferencias como movimientos `paymentMethod: 'transferencia'`).
+  2. Vincular el `ActaConteo` como documento de control/cierre de los ingresos individuales del mismo culto y fecha (comparando la suma de `transactions` donde `actaId === acta.id` contra el conteo físico), generando automáticamente únicamente el remanente no individualizado (como la ofrenda suelta de alfolí en efectivo).
+- **Nivel de certeza:** **100 % (Comprobado en código).**
+
+---
+
+#### Hallazgo H-03 — Ausencia de operación contable de Traslado Interno entre Caja y Bancos (`transfer`)
+- **Tipo:** Error comprobado (defecto funcional contable)
+- **Gravedad:** **Crítico**
+- **Ubicación:** `src/types/`[treasury.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/types/treasury.ts#L1) (línea 1) y `src/utils/`[accountingLogic.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/accountingLogic.ts#L10-L16) (líneas 10–16, 239–251 y 353–361).
+- **Explicación:** El sistema divide el libro mayor en dos cuentas reales (`cash` cuando `paymentMethod === 'efectivo'` y `bank` en cualquier otro medio) y provee un módulo formal de Arqueo y Conciliación Bancaria ([ReconciliationView.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/components/ReconciliationView.tsx#L84-L100)). Sin embargo, `TransactionType` solo admite `'income' | 'expense'`. No existe operación para consignar el efectivo recolectado el domingo en la cuenta bancaria el lunes, ni para retirar efectivo del banco hacia caja menor.
+- **Consecuencias reales:** Si la iglesia consigna 2.000.000 COP de efectivo al banco y no lo registra, `systemCashBalance` permanece inflado en +2.000.000 COP y `systemBankBalance` desfasado en −2.000.000 COP perpetuamente. Si intenta simularlo creando un `expense` en efectivo y un `income` en consignación, **infla artificialmente los Ingresos Totales, los Egresos Totales y la ejecución del Presupuesto Anual**.
+- **Propuesta de solución:** Incorporar `type: 'transfer'` con `fromAccount: 'cash' | 'bank'` y `toAccount: 'cash' | 'bank'` (p. ej. *"Consignación de Caja a Banco"* y *"Retiro de Banco a Caja"*), de modo que `buildConsolidatedLedger()` y `computeSystemBalancesAtDate()` muevan el saldo entre `cash` y `bank` con efecto neto cero (`0`) sobre `totalIncomes`, `totalExpenses`, `AnnualBudget` y base denominacional.
+- **Nivel de certeza:** **100 % (Comprobado en modelo de datos y motor contable).**
+
+---
+
+#### Hallazgo H-04 — Corrupción en reimportación Excel y discrepancia por inclusión de anulados en hojas del Excel oficial
+- **Tipo:** Error comprobado
+- **Gravedad:** **Alto**
+- **Ubicación:** `src/components/`[DenominationalReportView.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/components/DenominationalReportView.tsx#L117-L196) (líneas 117–196) y `src/utils/`[excelExport.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/excelExport.ts#L56-L255) (líneas 56–65, 143–209 y 226–239).
+- **Explicación:** Confluyen cinco errores directos:
+  1. En `excelExport.ts` (líneas 57, 59–60), `incomes`, `expenses` y `filteredActas` **no filtran registros anulados** (`isActiveTransaction` / `isActiveActa`), mientras que `Resumen_Balance` (Hoja 1) sí los excluye. Peor aún, `Libro_Egresos` (líneas 175–196) y `Actas_Conteo_Cultos` (líneas 212–239) ni siquiera incluyen columna `Estado`.
+  2. En `DenominationalReportView.tsx` (línea 127), el importador lee solo `wb.SheetNames[0]`, que en el Excel exportado por el propio sistema es `Resumen_Balance` (una hoja de resumen, no de transacciones).
+  3. El parseo numérico `Number(rawAmount.replace(/[^0-9.-]/g, ''))` (línea 144) convierte cadenas con punto de miles hispano como `"150.000"` en `150` (pérdida de factor 1.000×) y `"1.250.000"` en `NaN` (fila descartada silenciosamente).
+  4. Al importar `Concepto`, guarda la etiqueta legible (`"Ofrenda General de Culto"`) en lugar del ID `'ofrenda_general'`, excluyendo esos ingresos del cálculo del diezmo denominacional, y fuerza `paymentMethod: 'efectivo'` (línea 168) en todos los registros.
+  5. Tampoco sanitiza cadenas que inicien por `=`, `+`, `-`, `@` al exportar a Excel (*Spreadsheet Formula Injection*).
+- **Consecuencias reales:** La suma de `Libro_Ingresos` y `Libro_Egresos` en Excel no cuadra con la carátula `Resumen_Balance` si existen anulaciones; y usar el botón *"Importar Movimientos"* corrompe montos, categorías, consecutivos y saldos bancarios.
+- **Propuesta de solución:** Filtrar anulados (o colocarles monto `0` y columna explícita `ANULADO`) en todas las hojas de `excelExport.ts`; prefijar con apóstrofo `'` celdas de texto que empiecen por `[=+-@]`; restringir la importación a administradores (`canAdmin`) con vista previa de mapeo similar a `ImportMembersModal`, parseo numérico consciente de separadores locales, mapeo inverso de etiqueta a `categoryId`, lectura de hojas `Libro_Ingresos`/`Libro_Egresos`, asignación de consecutivos y registro en `auditLogs`.
+- **Nivel de certeza:** **100 % (Comprobado en código).**
+
+---
+
+#### Hallazgo H-05 — Mezcla de fondos con destinación específica en el saldo libre, vinculación frágil de donantes por nombre y certificados sin año fiscal
+- **Tipo:** Error comprobado / Defecto de diseño contable
+- **Gravedad:** **Alto**
+- **Ubicación:** `src/utils/`[treasuryCalculations.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/treasuryCalculations.ts#L120-L145) (líneas 120–145 y 402–443), `src/types/`[treasury.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/types/treasury.ts#L32-L57) y `src/components/`[MembersView.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/components/MembersView.tsx#L141-L143) (líneas 141–143 y 530–636).
+- **Explicación:**
+  1. **Contabilidad por fondos (*Fund Accounting*) incompleta:** Los recaudos con destinación específica (`pro_templo`, `ofrenda_misionera`, `accion_social`, `escuela_dominical`, `ministerio_especifico`) entran directamente a `netBalance` y `finalLocalCash` sin descontarse como pasivo/patrimonio restringido ni cruzarse contra sus egresos asociados (`mantenimiento_templo`, `misiones_evangelismo`, `accion_social_mercados`, `escuela_infantil`).
+  2. **Sin clave foránea `memberId`:** `Transaction` solo almacena `memberOrPayee: string`. `calculateMemberGivingStats()` compara `(t.memberOrPayee || '').trim().toLowerCase() === normalizedTarget` (sensible a tildes). Editar el nombre de un miembro en `MembersView` (p. ej. añadir una tilde o segundo apellido) desconecta todo su historial de diezmos; y dos miembros homónimos fusionan sus aportes.
+  3. **Certificados sin corte anual:** `MembersView.tsx` expide el *"Certificado de Aportes Voluntarios y Diezmos"* sumando **todo el histórico multianual** sin selector de año gravable ni rango de fechas.
+- **Consecuencias reales:** Riesgo de gastar dinero donado para construcción del templo o misiones en gastos corrientes; pérdida de trazabilidad de donantes al corregir nombres; y certificados tributarios inválidos por mezclar vigencias fiscales distintas.
+- **Propuesta de solución:** Añadir `memberId?: string` opcional en `Transaction` (con *fallback* normalizado sin tildes para registros legados), incorporar selector de año fiscal (`YYYY`) en el modal de certificado de `MembersView`, y agregar una tarjeta/tabla de **Saldos por Fondo Restringido vs. Fondo General Libre**.
+- **Nivel de certeza:** **100 % (Comprobado en código).**
+
+---
+
+#### Hallazgo H-06 — Pérdida de estado "Vencido" al cambiar de mes, desincronización al anular egresos de obligaciones y multimoneda incompleta
+- **Tipo:** Error comprobado
+- **Gravedad:** **Medio**
+- **Ubicación:** `src/utils/`[obligationsLogic.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/obligationsLogic.ts#L69-L79) (líneas 69–79, 140–156 y 210–227), `src/App.tsx` ([App.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/App.tsx#L742-L778) líneas 742–778 y 1191–1265), `src/utils/`[accountingLogic.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/accountingLogic.ts#L400-L424) (líneas 400–424) y `src/utils/`[constants.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/constants.ts#L43-L44) (líneas 43–44).
+- **Explicación:**
+  1. `Obligation` solo persiste un único string `lastPaidMonth`. Si una obligación de octubre (`dueDay: 15`) queda impaga, el 1 de noviembre `getEffectiveDueDate()` evalúa `2026-11-15` y cambia el estado de `vencido` a `programado ("En 14 días")`, olvidando la deuda vencida de octubre. Además, en `sandboxData.ts` (líneas 599, 616, 633) `lastPaidMonth` está en `${year}-10` sin reflejar pagos históricos por período.
+  2. Si un administrador anula (`voidTransaction`) el egreso vinculado a `obligation.lastPaidTransactionId`, `handleConfirmVoid` en `App.tsx` **no revierte `lastPaidMonth`**, dejando la obligación marcada como *"Pagado este mes"* pese a que el egreso fue anulado.
+  3. `summarizeObligations()` suma `obligation.amount` (valor estimado) en `totalPaidThisMonth` en lugar del monto realmente pagado en `PayObligationModal`.
+  4. Aunque `SettingsView.tsx` (líneas 53–61) permite elegir `USD`, `EUR`, `PEN`, `MXN`, `ARS` y `CLP`, tanto `CashCountModal` como `ReconciliationView` usan exclusivamente billetes/monedas colombianos (`STANDARD_BILLS = [100000..2000]`), redondean diferencias con `Math.round()` eliminando centavos y fijan `min="1"` en inputs numéricos de monto.
+- **Consecuencias reales:** Obligaciones en mora que desaparecen de las alertas el día 1 del mes, pagos anulados que no vuelven a alertarse y arqueos físicos inutilizables fuera de pesos colombianos (`COP`).
+- **Propuesta de solución:** Guardar un mapa/arreglo acotado `paidPeriods` (o derivar el estado cruzando transacciones activas vinculadas por `obligationId` + `periodMonth`), limpiar `lastPaidMonth` automáticamente al anular `lastPaidTransactionId`, y parametrizar denominaciones de billetes/monedas y decimales (`step="0.01"`, `min="0.01"`) según `config.currency`.
+- **Nivel de certeza:** **100 % (Comprobado en código).**
+
+---
+
+### Áreas 2, 3, 4 y 7: Seguridad, Autenticación/Roles, `firestore.rules` y Consistencia de Auditoría
+
+#### Hallazgo H-07 — Brechas de autorización, manipulación de actas/contadores y esquemas abiertos en `firestore.rules`
+- **Tipo:** Vulnerabilidad comprobada
+- **Gravedad:** **Crítico**
+- **Ubicación:** [firestore.rules](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/firestore.rules#L19-L517) (líneas 19–47, 178–292, 298–323 y 510–516).
+- **Explicación:**
+  1. **`reconciliations` editable por no-administradores y borrable sin rastro (líneas 510–516):** `allow create, update: if isAuthorizedMember()` permite que cualquier cuenta de rol `auxiliar1` o `auxiliar2` modifique mediante el SDK de Firebase un acta de conciliación histórica ya firmada. Y `allow delete: if isAdmin()` permite borrado físico definitivo en vez de anulación lógica.
+  2. **Envenenamiento irreversible de `counters/receipts` (líneas 178–197):** Cualquier `isAuthorizedMember()` puede hacer `update` elevando `lastIncomeNumber` o `lastExpenseNumber` a `Number.MAX_SAFE_INTEGER` (la regla solo exige `>= resource.data.lastIncomeNumber` sin cota de incremento por operación), y `delete: if false` junto con `>=` impide incluso a un administrador restaurar el contador sin entrar a la consola de GCP/Firebase.
+  3. **Falta de `data.keys().hasOnly(...)` y cotas numéricas en `transactions`, `actasConteo`, `members` y `churchConfig` (líneas 203–323):** A diferencia de `budgets` u `obligations`, estas 4 colecciones permiten adjuntar campos arbitrarios no validados; `transactions` admite `amount == 0` o `Infinity` (`amount >= 0` sin límite superior); y `actasConteo` en `update` (líneas 269–290) permite a un admin alterar `grandTotal`, `bills` y `coins` sin restricción.
+  4. **Superadmin personal irrevocable y falta de rol Revisor de solo lectura (líneas 19–21, 44 y 118):** `ronalkra@gmail.com` está cableado en cliente y servidor como administrador perpetuo no eliminable, y el rol `pastor` (`Pastor / Revisor`) tiene control total de escritura/borrado/configuración en lugar de perfil fiscalizador de solo lectura.
+- **Consecuencias reales:** Alteración de actas fiscales de arqueo, sabotaje irreversible de consecutivos contables, corrupción de sumatorias con valores extremos y ausencia de control interno independiente (Segregación de Funciones).
+- **Propuesta de solución:**
+  - En `reconciliations`: restringir `create` a `isAdmin()`, bloquear `update` salvo transición a `status == 'anulada'` con motivo (igual que `transactions`), y fijar `allow delete: if false`.
+  - En `counters/receipts`: limitar el incremento máximo por transacción (`request.resource.data.lastIncomeNumber <= resource.data.lastIncomeNumber + 500`) y permitir ajuste correctivo explícito solo a `isAdmin()`.
+  - Añadir `hasOnly(...)` según `firebase-blueprint.json` y cota `amount > 0 && amount < 100000000000` en `transactions` y `actasConteo`.
+  - Separar el rol `revisor` (solo lectura en todas las colecciones) de `tesorero` (operación/administración) y mover el correo *bootstrap* a inicialización única o Custom Claims sin bloquear su revocación futura.
+- **Nivel de certeza:** **100 % (Comprobado directamente en `firestore.rules`).**
+
+---
+
+#### Hallazgo H-08 — Bitácora de auditoría (`auditLogs`) desacoplada (no atómica), silenciable e incompleta
+- **Tipo:** Vulnerabilidad comprobada / Defecto de integridad de auditoría
+- **Gravedad:** **Alto**
+- **Ubicación:** `src/services/`[treasuryService.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/services/treasuryService.ts#L197-L231) (líneas 197–231, 488–505 y 548–575), `src/App.tsx` ([App.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/App.tsx#L608-L616) líneas 608–616, 878–964, 1082–1300 y 1503–1533) y `src/components/`[SettingsView.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/components/SettingsView.tsx#L63-L74) (líneas 63–74).
+- **Explicación:**
+  1. Todas las mutaciones (`saveTransaction`, `voidTransaction`, `voidActaConteo`, `saveChurchConfig`, `saveBudget`, `saveAuthorizedUser`) se envían a Firestore primero y luego llaman a `appendAuditLog()` en una **segunda petición independiente** cuyo `catch` únicamente ejecuta `console.error` y no revierte ni reintenta.
+  2. Un usuario autenticado que invoque directamente el SDK de Firestore (o cierre la pestaña tras el primer `setDoc`) puede **editar o anular transacciones sin dejar ningún registro en `auditLogs`**, porque `firestore.rules` no exige escritura conjunta mediante `getAfter()`.
+  3. Operaciones críticas carecen por completo de llamada a `recordAudit`: importación Excel de transacciones (`handleImportTransactions`), eliminación de conciliaciones (`handleRequestDeleteReconciliation`), alta/edición/borrado/importación de miembros y alta/edición/borrado/desmarcado de obligaciones.
+  4. En `SettingsView.tsx` (líneas 63–74), `AUDIT_ACTION_LABELS` no incluye `budget_updated` ni `budget_frozen`.
+  5. En `voidActaConteo()` ([treasuryService.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/services/treasuryService.ts#L548-L566) líneas 548–566), el acta y sus transacciones vinculadas se anulan en un bucle `for ... await` secuencial en vez de un `writeBatch` atómico: un corte de red a mitad del bucle deja el acta anulada pero parte de sus ingresos aún activos en el libro.
+- **Consecuencias reales:** Pista de auditoría incompleta o eludible, y riesgo de estados contables parcialmente anulados ante caídas de red.
+- **Propuesta de solución:** Ejecutar cada mutación crítica junto con su `auditLogs/{ deterministicLogId }` dentro de un único `writeBatch(db)` (incluida la anulación conjunta de acta + transacciones vinculadas), verificar en `firestore.rules` mediante `existsAfter(/databases/$(database)/documents/auditLogs/$(request.resource.data.lastAuditLogId))` que toda edición/anulación traiga su asiento de auditoría en el mismo *commit*, y registrar eventos de obligaciones, miembros e importaciones.
+- **Nivel de certeza:** **100 % (Comprobado en código).**
+
+---
+
+#### Hallazgo H-09 — Exposición de datos sensibles (PII y peticiones de oración) a todos los roles y en almacenamiento local sin cifrar
+- **Tipo:** Vulnerabilidad potencial
+- **Gravedad:** **Medio**
+- **Ubicación:** `src/services/`[treasuryService.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/services/treasuryService.ts#L54-L93) (líneas 54–93), [firestore.rules](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/firestore.rules#L216-L306) (líneas 216–218 y 298–300), [firebase-applet-config.json](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/firebase-applet-config.json#L1-L12) (línea 11: `recaptchaSiteKey: ""`) y [vercel.json](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/vercel.json#L3-L31).
+- **Explicación:**
+  - `treasuryService.ts` vuelca continuamente en `localStorage` en texto plano todo el padrón de miembros (cédulas, teléfonos, correos, notas pastorales) y todas las transacciones (diezmos individuales por persona y peticiones privadas de oración). Aunque `clearAllLocalCaches()` limpia `localStorage` al pulsar *"Salir"*, si el usuario simplemente cierra la pestaña en un computador compartido de la oficina de la iglesia, toda la base de datos permanece legible en `localStorage`.
+  - `vercel.json` configura cabeceras `Cache-Control`, pero omite cabeceras de endurecimiento HTTP (`Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`), y Firebase App Check (`recaptchaSiteKey`) está vacío.
+- **Consecuencias reales:** Exposición de datos personales sensibles (protegidos por leyes de Habeas Data / protección de datos como la Ley 1581 en Colombia, dado que las convicciones religiosas y donaciones a iglesias son datos especialmente protegidos) en equipos compartidos o ante cualquier extensión maliciosa del navegador.
+- **Propuesta de solución:** Eliminar la escritura duplicada de PII en `localStorage` (delegando la caché al motor indexado de Firestore y limpiándola con `clearIndexedDbPersistence` al cerrar sesión), activar Firebase App Check con reCAPTCHA Enterprise y añadir cabeceras de seguridad (`CSP`, `X-Frame-Options`, `X-Content-Type-Options`) en `vercel.json`.
+- **Nivel de certeza:** **Alta (95 % — cabeceras y `localStorage` verificados en código; restricciones de API key dependen de Google Cloud Console).**
+
+---
+
+### Áreas 10 y 11: Funcionamiento Offline, PWA y Manejo de Errores / Recuperación
+
+#### Hallazgo H-10 — Falsa promesa de sincronización Offline (caché persistente de Firestore no activada) y UI optimista sin *rollback*
+- **Tipo:** Error comprobado
+- **Gravedad:** **Alto**
+- **Ubicación:** `src/firebase/`[config.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/firebase/config.ts#L14-L27) (líneas 14–27), `src/components/`[OfflineIndicator.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/components/OfflineIndicator.tsx#L17-L20) (líneas 17–20), `src/services/`[treasuryService.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/services/treasuryService.ts#L64-L80) (líneas 64–80 y 280–314) y `src/App.tsx` ([App.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/App.tsx#L576-L633) líneas 576–633, 671–729 y 842–875).
+- **Explicación:**
+  1. En Firebase JS SDK v10–v13, Firestore usa **caché en memoria volátil** por defecto salvo que se configure explícitamente `localCache: persistentLocalCache(...)` en `initializeFirestore()`. En `src/firebase/config.ts` (líneas 16–23) **no está configurado**. Sin embargo, `OfflineIndicator.tsx` informa al usuario sin conexión: *"Trabajando en modo local; los datos se sincronizarán al volver la señal"*.
+  2. Paralelamente, `treasuryService.ts` guarda copias JSON en `localStorage` (`writeLocalCache`), pero `App.tsx` **jamás llama a `readLocalCache`** para hidratar el estado al arrancar offline (código muerto de lectura).
+  3. Además, cuando el usuario está offline, `allocateAtomicReceiptNumbers()` (`treasuryService.ts` líneas 281–313) falla en `runTransaction` tras varios reintentos/espera y cae al *fallback* local (`localBase + 1`), generando colisiones de números `ING-XXXX` si dos auxiliares trabajan sin red.
+  4. En `App.tsx` (`handleSaveTransaction`, `handleSaveActa`, `handleSaveMember`, `handleSaveConfig`), se actualiza el estado de React (`setTransactions(...)`) **antes** de confirmar `await saveTransaction(finalTx)`, y si `saveTransaction` lanza error (p. ej. `permission-denied`), el bloque `catch` muestra un toast de error **pero no revierte el estado en memoria ni la caché local**, dejando el movimiento rechazado visible en saldos y recibos hasta recargar la página.
+  5. En `main.tsx` (líneas 48–62) + `vite.config.ts` (`skipWaiting: true`, `clientsClaim: true`), cuando se despliega una nueva versión en Vercel mientras el tesorero llena un formulario largo (como `BatchIncomeModal` con 30 sobres o `CashCountModal`), el evento `controllerchange` ejecuta `window.location.reload()` automáticamente y **destruye todo el formulario no guardado**.
+- **Consecuencias reales:** Si un tesorero registra el conteo dominical sin señal móvil y cierra o recarga la PWA antes de recuperar internet, **pierde todos los registros hechos sin conexión**; si una escritura falla en la nube, la pantalla muestra saldos falsos; y una actualización en segundo plano del Service Worker puede borrar un arqueo a medio llenar.
+- **Propuesta de solución:** Configurar `localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })` en `src/firebase/config.ts` (eliminando el espejo redundante en `localStorage`), revertir el estado local en los bloques `catch` (o confiar en el estado optimista nativo de `onSnapshot` con `snapshot.metadata.hasPendingWrites` para mostrar un indicador visual *"Pendiente de sincronizar"*), y cambiar `VitePWA` a `registerType: 'prompt'` (o posponer `window.location.reload()` si hay un modal abierto).
+- **Nivel de certeza:** **100 % (Comprobado en configuración de Firebase SDK v13, `App.tsx` y `main.tsx`).**
+
+---
+
+### Áreas 9 y 1: Experiencia de Usuario, Móvil, Impresión y Calidad de Código
+
+#### Hallazgo H-11 — Filtro "30 días" roto, totales de pie de tabla engañosos, registros anulados imprimibles como válidos y fallos de `@media print`
+- **Tipo:** Error comprobado
+- **Gravedad:** **Medio**
+- **Ubicación:**
+  - `src/components/`[ConsolidatedLedgerView.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/components/ConsolidatedLedgerView.tsx#L239-L246) (líneas 239–246 y 411–434) y `src/utils/`[dateFilters.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/dateFilters.ts#L3-L118) (líneas 3–13 y 28–118).
+  - `src/components/`[DashboardView.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/components/DashboardView.tsx#L63-L69) (líneas 63–69, 98 y 551–598).
+  - `src/components/`[ReceiptPrintModal.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/components/ReceiptPrintModal.tsx#L31-L152) (líneas 31–152), [ReconciliationView.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/components/ReconciliationView.tsx#L743-L755) (líneas 743–755) y [index.css](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/index.css#L38-L43).
+- **Explicación:**
+  1. **Preset `'last_30_days'` inexistente:** `ConsolidatedLedgerView.tsx` (línea 239) declara `{ id: 'last_30_days', label: '30 días' }` y fuerza `p.id as DatePreset`. Como `'last_30_days'` no existe en `DatePreset` ni en `getPresetDateRange()`, cae en `default: 'custom'`, fijando el inicio al día 1 de hace dos meses (~60–90 días atrás).
+  2. **Totales de pie de tabla incoherentes:** En `ConsolidatedLedgerView.tsx` (líneas 414–422), cuando el usuario filtra por `Bancos` o busca `"Energía"`, la fila `Totales (N mov.)` muestra `ledger.periodIncomes` y `ledger.periodExpenses` de **todas las cuentas y todos los conceptos sin filtrar**, contradiciendo las filas listadas arriba.
+  3. **Comprobantes anulados sin marca de anulación y visibles en el Tablero:** `DashboardView.tsx` muestra en *"Últimos Movimientos"* transacciones anuladas sin tachado ni etiqueta `ANULADO`, y muestra `actas[0]` como *"Última Acta de Conteo · Culto verificado"* aunque esté `anulada`. Además, `ReceiptPrintModal.tsx` y el modal de impresión de `ActasView.tsx` permiten imprimir recibos y actas anuladas **sin sello ni advertencia de `ANULADO`**.
+  4. **Superposición al imprimir (`window.print()`):** Cuando se imprime un recibo (`ReceiptPrintModal`), certificado (`MembersView`), acta (`ActasView`) o conciliación renderizada vía `createPortal(..., document.body)` (`ReconciliationView`), `<main>` dentro de `#root` no se oculta en `@media print`, provocando que la tabla de fondo se imprima junto con el modal.
+  5. **Modo Prueba persistente confuso:** En `App.tsx` (líneas 326–333), si un usuario entra una vez al *Modo Prueba sin contraseña*, `ekklesia_sandbox_v1_active_role` queda en `localStorage` y en futuras aperturas la app entra silenciosamente a Modo Prueba sin pasar por el login oficial, pudiendo llevar a un auxiliar a digitar diezmos reales creyendo estar en la nube si pasa por alto el cintillo superior.
+- **Consecuencias reales:** Reportes filtrados con fechas y sumas erróneas, riesgo de entregar recibos oficiales impresos de movimientos anulados, hojas impresas cortadas/superpuestas y riesgo humano de registrar operaciones reales en el entorno de prueba local.
+- **Propuesta de solución:** Añadir el caso `'last_30_days'` en `dateFilters.ts` y eliminar el `as DatePreset`; sumar en `<tfoot>` los montos de `ledger.entries` filtradas; bloquear la impresión de anulados o estampar marca prominente `"COMPROBANTE ANULADO — SIN VALIDEZ CONTABLE"`; añadir una clase global en `body` al abrir modales imprimibles que oculte `#root > *:not(.print-target)` en `@media print`; y guardar `SANDBOX_ROLE_STORAGE_KEY` en `sessionStorage` en lugar de `localStorage`.
+- **Nivel de certeza:** **100 % (Comprobado en código).**
+
+---
+
+### Áreas 8 y 12: Rendimiento, Escalabilidad, Configuración de Build y Pruebas
+
+#### Hallazgo H-12 — Descarga completa sin paginación en tiempo real (`onSnapshot` global), librerías pesadas sin *code-splitting* y vulnerabilidad conocida en `xlsx`
+- **Tipo:** Recomendación de mejora (Escalabilidad) + Vulnerabilidad potencial de dependencia
+- **Gravedad:** **Medio**
+- **Ubicación:** `src/services/`[treasuryService.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/services/treasuryService.ts#L320-L404) (líneas 320–404, 629–695 y 717–745), [package.json](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/package.json#L14-L30) y `src/App.tsx` ([App.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/App.tsx#L120-L508)).
+- **Explicación:**
+  1. Al autenticar la sesión, `App.tsx` abre **hasta 9 listeners `onSnapshot` simultáneos** sobre colecciones completas sin cláusula `where` ni `limit` (salvo `auditLogs` limitado a 150). Con 40 ingresos y 12 egresos por semana (~2.700 documentos/año), al cabo de 3–5 años cada inicio de sesión descargará ~10.000 documentos por dispositivo conectado y ejecutará `JSON.stringify` completo en el hilo principal ante cada cambio.
+  2. La arquitectura es **monotenant global**: todas las colecciones cuelgan de la raíz (`/transactions`, `/members`, `/churchConfig/main`), impidiendo alojar más de una iglesia o sede hija por proyecto de Firebase.
+  3. `xlsx` (`^0.18.5` del registro npm público) posee vulnerabilidades conocidas sin parche en npm (`CVE-2023-30533` Prototype Pollution y `CVE-2024-22363` ReDoS al procesar hojas maliciosas en `DenominationalReportView` e `ImportMembersModal`). Además, `xlsx`, `jspdf` y `recharts` se importan de forma estática en el bundle principal en lugar de cargarse bajo demanda (`React.lazy` / `import()`), y `package.json` declara dependencias de backend no utilizadas (`express`, `dotenv`, `@google/genai`, `motion`), además de versionar `.aistudio/` (3,86 MB) y `dev-dist/` (311 KB).
+- **Consecuencias reales:** Incremento progresivo de costos de lectura en Firestore, lentitud inicial en celulares de gama de entrada con redes móviles 3G/4G y superficie de ataque innecesaria al abrir archivos `.xlsx` externos.
+- **Propuesta de solución:** Mantener en memoria/listener activo el año fiscal en curso (cargando años anteriores bajo demanda) o mantener un documento resumen de saldos de cierre anual (`yearClosings/{year}`); migrar `xlsx` a `exceljs` (o la distribución mantenida de SheetJS con validación de tamaño de archivo `< 5 MB`); aplicar `React.lazy` a `BudgetView`, `DenominationalReportView`, `ReconciliationView` y `import('jspdf')`; limpiar dependencias muertas de `package.json` y añadir `.aistudio/` y `dev-dist/` a `.gitignore`.
+- **Nivel de certeza:** **100 % (Comprobado en código y árbol de archivos).**
+
+---
+
+#### Hallazgo H-13 — `tsconfig.json` sin `strict: true`, colisión de `"types"` en lint y suite de pruebas desconectada e incompleta en UI/Reglas
+- **Tipo:** Error comprobado (Tooling / QA) + Recomendación de mejora
+- **Gravedad:** **Medio**
+- **Ubicación:** [tsconfig.json](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/tsconfig.json#L2-L28), [package.json](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/package.json#L6-L13) y `src/utils/*.test.ts`.
+- **Explicación:**
+  1. `tsconfig.json` no activa `"strict": true` (`strictNullChecks` y `noImplicitAny` están apagados en un software contable).
+  2. `"types": ["vite/client", "vite-plugin-pwa/client"]` excluye `"node"` de la compilación global, mientras que `"exclude": ["dist"]` deja dentro del chequeo de tipos a `vite.config.ts`, `dev-dist/*.js` y los 9 archivos `*.test.ts` que usan APIs de Node (`fs`, `path`, `process`, `node:test`).
+  3. `package.json` carece de script `"test"` (a pesar de tener `tsx` instalado en `devDependencies`), y `clean` usa `rm -rf` (no portable a Windows PowerShell/CMD).
+  4. Las 9 suites unitarias existentes (51 casos en total) están bien escritas para funciones puras, pero tienen **0 % de cobertura sobre componentes/flujos de `App.tsx`, importación/exportación Excel y reglas `firestore.rules`** (con `@firebase/rules-unit-testing`), razón exacta por la cual errores como el doble descuento cuando existe un egreso `aporte_denominacion` (en [treasuryCalculations.test.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/treasuryCalculations.test.ts#L88-L103) `sampleTransactions` nunca incluyó un egreso `aporte_denominacion`) o las transferencias en `buildActaAutoTransactions` (en la línea 158 del test se probó únicamente con `transfersAmount: 0`) pasaron inadvertidos.
+- **Consecuencias reales:** Regresiones silenciosas de tipos `null`/`undefined`, imposibilidad de ejecutar `npm test` en CI/CD y puntos ciegos justo en las intersecciones contables y de seguridad.
+- **Propuesta de solución:** Activar `"strict": true`, añadir `"node"` a `"types"` (o separar `tsconfig.app.json` y `tsconfig.node.json`), excluir `"dev-dist"` en `tsconfig.json`, agregar `"test": "tsx --test src/utils/*.test.ts"` en `package.json` e incorporar pruebas con emulador de Firestore para `firestore.rules` y casos contables cruzados (pago real de aporte denominacional, actas mixtas efectivo+transferencia, anulación de pago de obligación y round-trip de Excel).
+- **Nivel de certeza:** **100 % (Verificado mediante ejecución de `node --test` y `tsc --showConfig`).**
+
+---
+
+## Síntesis Ejecutiva Requerida
+
+### A. Diagnóstico General del Proyecto
+*Ekklesia Tesorería* es una aplicación progresiva (PWA) mucho más madura y pensada para el dominio real que el promedio de prototipos generados con IA: destaca por haber separado la lógica de negocio en utilidades puras (`src/utils/`), implementar anulación lógica (*soft-void*) en lugar de borrado físico en movimientos y actas, bloquear colecciones legadas inseguras (`userCredentials`), exigir correo verificado + lista blanca (`authorizedUsers`), incorporar consecutivos con transacción en Firestore, ofrecer un modo de prueba aislado y cubrir escenarios reales de una congregación (actas de culto, diezmo denominacional, peticiones de oración para intercesión sin exponer montos, obligaciones con alarma y presupuesto anual congelable).
+
+Sin embargo, **en las costuras donde interactúan varios módulos contables y de seguridad persisten errores lógicos y brechas de permisos críticos**: el aporte denominacional se descuenta dos veces en el saldo neto local apenas se gira el pago, las actas de conteo meten las transferencias bancarias en la caja de efectivo físico descuadrando las conciliaciones, no existen traslados internos Caja ↔ Banco, la reimportación Excel corrompe datos, la persistencia offline real de Firestore no está habilitada pese a anunciarse en la interfaz, y `firestore.rules` presenta permisos excesivos en conciliaciones, contadores y el rol Revisor.
+
+---
+
+### B. Los 10 Problemas Más Importantes Encontrados
+
+| # | Problema | Tipo | Gravedad | Ubicación principal |
+| :-: | :--- | :--- | :---: | :--- |
+| **1** | **Doble descuento del aporte denominacional (10 %)** al calcular `finalLocalCash` cuando el aporte ya fue registrado como egreso | Error comprobado | **Crítico** | [treasuryCalculations.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/treasuryCalculations.ts#L118-L145) |
+| **2** | **Transferencias bancarias de Actas de Conteo imputadas como `efectivo`** (descuadre inmediato Caja vs. Banco) y riesgo de doble conteo con sobres individuales | Error comprobado | **Crítico** | [treasuryCalculations.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/treasuryCalculations.ts#L317-L389) |
+| **3** | **Inexistencia de Traslados Internos Caja ↔ Bancos (`transfer`)**, haciendo imposible consignar efectivo al banco sin descuadrar libros o inflar ingresos/gastos | Error comprobado | **Crítico** | [treasury.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/types/treasury.ts#L1), [accountingLogic.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/accountingLogic.ts#L239-L251) |
+| **4** | **`firestore.rules` permite a Auxiliares sobrescribir actas históricas de Conciliación (`reconciliations`)** y a Admins borrarlas físicamente sin auditoría | Vulnerabilidad comprobada | **Crítico** | [firestore.rules](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/firestore.rules#L510-L516) |
+| **5** | **Bloqueo/sabotaje irreversible de `counters/receipts`** (Auxiliar puede inflar el consecutivo sin tope y ni un Admin puede corregirlo) + esquemas sin `hasOnly()` en 4 colecciones | Vulnerabilidad comprobada | **Crítico** | [firestore.rules](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/firestore.rules#L178-L292) |
+| **6** | **Persistencia Offline de Firestore (`persistentLocalCache`) no habilitada** pese al aviso de sincronización offline + UI optimista sin *rollback* ante fallos de red/permisos | Error comprobado | **Alto** | [config.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/firebase/config.ts#L14-L27), [App.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/App.tsx#L576-L633) |
+| **7** | **Importador Excel roto** (lee la hoja `Resumen_Balance`, divide montos con punto por 1.000, pierde categorías y bancos, accesible a Auxiliares) y **hojas Excel exportadas con anulados sin filtrar** | Error comprobado | **Alto** | [DenominationalReportView.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/components/DenominationalReportView.tsx#L117-L196), [excelExport.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/excelExport.ts#L56-L65) |
+| **8** | **Bitácora `auditLogs` no atómica ni obligatoria en reglas**, con omisión total de auditoría en importaciones, obligaciones, miembros y borrado de conciliaciones | Vulnerabilidad / Integridad | **Alto** | [treasuryService.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/services/treasuryService.ts#L197-L231) |
+| **9** | **Segregación de funciones rota** (`Pastor / Revisor` con superpoderes de escritura/anulación, ausencia de rol Fiscal de solo lectura y correo personal hardcodeado como superadmin) | Vulnerabilidad de diseño | **Alto** | [firestore.rules](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/firestore.rules#L19-L47), [auditAndAuth.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/auditAndAuth.ts#L11-L82) |
+| **10** | **Fondos restringidos mezclados en caja libre, donantes atados por string de nombre sin `memberId` y certificados tributarios sin filtro de año fiscal** | Error funcional contable | **Alto** | [treasuryCalculations.ts](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/utils/treasuryCalculations.ts#L120-L145), [MembersView.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/components/MembersView.tsx#L530-L636) |
+
+---
+
+### C. Mejoras Recomendadas por Orden de Prioridad
+
+1. **Prioridad 1 — Bloqueantes Contables y de Seguridad (Antes de salir a producción):**
+   - Corregir el doble descuento de `denominationFee` en `calculateTreasurySummary()` descontando lo ya pagado en egresos denominacionales.
+   - Separar efectivo vs. transferencias en `buildActaAutoTransactions()` e implementar el tipo de movimiento `transfer` (Consignación Caja → Banco y Retiro Banco → Caja).
+   - Endurecer `firestore.rules`: bloquear `update`/`delete` libre en `reconciliations`, añadir `hasOnly()` y cotas numéricas (`0 < amount < 1e11`) en `transactions` y `actasConteo`, limitar el salto de `counters/receipts` y crear el rol `revisor` estrictamente de solo lectura.
+   - Unificar mutaciones + `auditLogs` en `writeBatch` atómicos.
+2. **Prioridad 2 — Integridad Operativa, Offline Real y Reportes (Corto plazo):**
+   - Activar `persistentLocalCache` en `src/firebase/config.ts`, eliminar la copia en claro de PII en `localStorage`, implementar *rollback* de estado ante errores y cambiar el Service Worker a actualización controlada sin recarga brusca con formularios abiertos.
+   - Reparar la exportación/importación Excel (exclusión o marcación explícita de anulados, lectura de hojas correctas, parseo numérico local, protección contra inyección de fórmulas).
+   - Corregir el filtro `'last_30_days'` y el pie de totales en `ConsolidatedLedgerView`, bloquear/marcar la impresión de comprobantes anulados y arreglar las reglas `@media print`.
+3. **Prioridad 3 — Contabilidad por Fondos, Calidad de Ingeniería y Escalabilidad (Mediano plazo):**
+   - Agregar `memberId` a `Transaction`, selector de año gravable en certificados de membresía, control de saldos por fondos restringidos y corrección del ciclo mensual/anulaciones en `Obligations`.
+   - Habilitar `"strict": true` en `tsconfig.json`, configurar `"test": "tsx --test src/utils/*.test.ts"` + pruebas de `firestore.rules` en CI, reemplazar `xlsx` por una alternativa sin CVEs activos, aplicar *lazy loading* de vistas pesadas y acotar las suscripciones `onSnapshot` por año contable.
+
+---
+
+### D. Evaluación de la Calidad de la Arquitectura
+- **Calificación arquitectónica:** **Buena base modular (7 / 10), sin necesidad alguna de reescribir la aplicación.**
+- **Aciertos estructurales claros:** La separación entre vistas presentacionales (`src/components/`), capa de persistencia (`src/services/treasuryService.ts`) y motores de cálculo puros libres de React (`accountingLogic.ts`, `treasuryCalculations.ts`, `budgetCalculations.ts`, `obligationsLogic.ts`) es limpia, legible y facilita corregir todos los defectos contables en pocos archivos bien localizados.
+- **Debilidad principal:** [App.tsx](file:///C:/Users/ronal/.gemini/antigravity/brain/bb860e4c-790e-4039-a1fc-7192ac643ac7/scratch/audit_repo/src/App.tsx#L120-L1866) (1.866 líneas) actúa como un *God Component* que concentra autenticación, modo *sandbox*, 9 suscripciones en vivo, estado de 10 modales y todas las reglas de orquestación/auditoría. Extraer un par de *custom hooks* (`useAuthSession`, `useTreasuryData`) y mover la escritura conjunta `entidad + auditLog` dentro de `treasuryService.ts` resolverá esa congestión de forma incremental sin cambiar de *stack*.
+
+---
+
+### E. Veredicto sobre el Estado de Preparación para Producción
+
+**Veredicto: NO APTO AÚN PARA PRODUCCIÓN CONTABLE OFICIAL (Estado actual: Beta Avanzada / Piloto Controlado — Requiere remediación de bloqueantes).**
+
+La aplicación **no debe usarse todavía como libro contable único de una iglesia en producción** porque tres defectos deterministas (el doble descuento del diezmo denominacional al pagarlo, la imputación de transferencias de actas como efectivo en caja y la imposibilidad de registrar consignaciones de efectivo a banco) provocarán **descuadres matemáticos garantizados** en el primer cierre mensual real, sumados al riesgo de pérdida de datos si se usa sin internet creyendo que la sincronización offline está activa y a la posibilidad de que un auxiliar altere conciliaciones en Firestore.
+
+La buena noticia es que **la base técnica es sólida y rescatable al 100 %**: ninguno de estos problemas exige rehacer la plataforma; corrigiendo los puntos de la **Prioridad 1 y 2** (estimado en 2 a 4 jornadas de ingeniería enfocada más pruebas sobre el emulador de Firestore), el sistema quedará listo y confiable para producción real en una congregación local.

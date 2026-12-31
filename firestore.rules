@@ -1,0 +1,801 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Helper Functions — Authentication, Email Verification & Role-Based Access
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function authEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isBootstrapAdmin() {
+      return isSignedIn() && authEmail() == 'ronalkra@gmail.com';
+    }
+
+    function authorizedUserPath() {
+      return /databases/$(database)/documents/authorizedUsers/$(authEmail());
+    }
+
+    function churchConfigPath() {
+      return /databases/$(database)/documents/churchConfig/main;
+    }
+
+    function isAuthorizedMember() {
+      return isBootstrapAdmin()
+        || (
+          isSignedIn()
+          && exists(authorizedUserPath())
+          && get(authorizedUserPath()).data.active == true
+        );
+    }
+
+    function isReadOnlyRevisor() {
+      return !isBootstrapAdmin()
+        && isSignedIn()
+        && exists(authorizedUserPath())
+        && get(authorizedUserPath()).data.active == true
+        && get(authorizedUserPath()).data.roleId == 'revisor';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin()
+        || (
+          isSignedIn()
+          && exists(authorizedUserPath())
+          && get(authorizedUserPath()).data.active == true
+          && get(authorizedUserPath()).data.roleId != 'revisor'
+          && (
+            get(authorizedUserPath()).data.isAdmin == true
+            || get(authorizedUserPath()).data.roleId in ['tesorero', 'pastor']
+          )
+        );
+    }
+
+    function canWriteTreasury() {
+      return isAuthorizedMember() && !isReadOnlyRevisor();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 160;
+    }
+
+    function isNotInClosedPeriod(dateStr) {
+      return !exists(churchConfigPath())
+        || !('closedPeriodUntil' in get(churchConfigPath()).data)
+        || !(get(churchConfigPath()).data.closedPeriodUntil is string)
+        || get(churchConfigPath()).data.closedPeriodUntil == ''
+        || dateStr > get(churchConfigPath()).data.closedPeriodUntil;
+    }
+
+    // =========================================================================
+    // Default Deny & Legacy Lockdowns
+    // =========================================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Legacy weak password hashes collection — permanently locked
+    match /userCredentials/{roleId} {
+      allow read, write: if false;
+    }
+
+    // Connection health check (authenticated only, read-only)
+    match /test/connection {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // =========================================================================
+    // Authorized Team Members & Roles (Admin-Managed Allowlist)
+    // =========================================================================
+
+    function isValidAuthorizedUser(data, emailId) {
+      return data.keys().hasAll([
+          'email',
+          'displayName',
+          'roleId',
+          'roleName',
+          'isAdmin',
+          'active'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'email',
+          'displayName',
+          'phone',
+          'roleId',
+          'roleName',
+          'isAdmin',
+          'active',
+          'addedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.email is string
+        && data.email.lower() == emailId
+        && data.email.size() >= 5 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 120
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && data.roleId in ['tesorero', 'auxiliar1', 'auxiliar2', 'pastor', 'revisor']
+        && data.roleName is string && data.roleName.size() > 0 && data.roleName.size() <= 80
+        && data.isAdmin is bool
+        && (data.roleId != 'revisor' || data.isAdmin == false)
+        && data.active is bool
+        && (!('addedBy' in data) || (data.addedBy is string && data.addedBy.size() <= 160))
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    match /authorizedUsers/{emailId} {
+      // Any verified signed-in user may check ONLY their own authorization record; admins may inspect all
+      allow get: if isAdmin() || (isSignedIn() && emailId == authEmail());
+      allow list: if isAdmin();
+      // Only administrators can grant, modify, or revoke team roles (blocks self-escalation)
+      allow create, update: if isAdmin()
+        && isValidId(emailId)
+        && isValidAuthorizedUser(request.resource.data, emailId);
+      allow delete: if isAdmin() && emailId != 'ronalkra@gmail.com';
+    }
+
+    // =========================================================================
+    // Immutable Audit Log (Append-Only)
+    // =========================================================================
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'action',
+          'entityType',
+          'entityId',
+          'summary',
+          'actorName',
+          'actorEmail',
+          'actorRole',
+          'actorUid',
+          'createdAt',
+          'serverCreatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'action',
+          'entityType',
+          'entityId',
+          'summary',
+          'reason',
+          'beforeData',
+          'afterData',
+          'actorName',
+          'actorEmail',
+          'actorRole',
+          'actorUid',
+          'createdAt',
+          'serverCreatedAt'
+        ])
+        && data.action is string && data.action.size() > 0 && data.action.size() <= 64
+        && data.entityType in ['transaction', 'acta', 'reconciliation', 'config', 'authorizedUser', 'budget', 'member', 'obligation']
+        && data.entityId is string && data.entityId.size() > 0 && data.entityId.size() <= 160
+        && data.summary is string && data.summary.size() > 0 && data.summary.size() <= 400
+        && data.actorName is string && data.actorName.size() > 0 && data.actorName.size() <= 120
+        && data.actorEmail is string && data.actorEmail.lower() == authEmail()
+        && data.actorRole is string && data.actorRole.size() > 0 && data.actorRole.size() <= 80
+        && data.actorUid == request.auth.uid
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.serverCreatedAt == request.time
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 400))
+        && (!('beforeData' in data) || (data.beforeData is string && data.beforeData.size() <= 1500))
+        && (!('afterData' in data) || (data.afterData is string && data.afterData.size() <= 1500));
+    }
+
+    match /auditLogs/{logId} {
+      allow read: if isAdmin() || isReadOnlyRevisor();
+      allow create: if canWriteTreasury()
+        && isValidId(logId)
+        && isValidAuditLog(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // Atomic Consecutive Receipt Counters (Monotonically Non-Decreasing, Capped)
+    // =========================================================================
+
+    match /counters/{counterId} {
+      allow read: if isAuthorizedMember();
+      allow create: if canWriteTreasury()
+        && counterId == 'receipts'
+        && request.resource.data.keys().hasAll(['lastIncomeNumber', 'lastExpenseNumber', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['lastIncomeNumber', 'lastExpenseNumber', 'lastTransferNumber', 'updatedAt'])
+        && request.resource.data.lastIncomeNumber is number && request.resource.data.lastIncomeNumber >= 0
+        && request.resource.data.lastExpenseNumber is number && request.resource.data.lastExpenseNumber >= 0
+        && (!('lastTransferNumber' in request.resource.data)
+          || (request.resource.data.lastTransferNumber is number && request.resource.data.lastTransferNumber >= 0))
+        && request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 40;
+      allow update: if canWriteTreasury()
+        && counterId == 'receipts'
+        && request.resource.data.keys().hasAll(['lastIncomeNumber', 'lastExpenseNumber', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['lastIncomeNumber', 'lastExpenseNumber', 'lastTransferNumber', 'updatedAt'])
+        && request.resource.data.lastIncomeNumber is number
+        && request.resource.data.lastIncomeNumber >= resource.data.lastIncomeNumber
+        && (isAdmin() || request.resource.data.lastIncomeNumber <= resource.data.lastIncomeNumber + 200)
+        && request.resource.data.lastExpenseNumber is number
+        && request.resource.data.lastExpenseNumber >= resource.data.lastExpenseNumber
+        && (isAdmin() || request.resource.data.lastExpenseNumber <= resource.data.lastExpenseNumber + 200)
+        && (
+          !('lastTransferNumber' in request.resource.data)
+          || (
+            request.resource.data.lastTransferNumber is number
+            && request.resource.data.lastTransferNumber >= (('lastTransferNumber' in resource.data && resource.data.lastTransferNumber is number) ? resource.data.lastTransferNumber : 0)
+            && (isAdmin() || request.resource.data.lastTransferNumber <= (('lastTransferNumber' in resource.data && resource.data.lastTransferNumber is number) ? resource.data.lastTransferNumber : 0) + 200)
+          )
+        )
+        && request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 40;
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Financial Transactions (No Permanent Deletion — Admin Soft-Void Only)
+    // =========================================================================
+
+    function isValidTransactionBase(data) {
+      return data.keys().hasAll([
+          'type',
+          'category',
+          'amount',
+          'date',
+          'recordedBy',
+          'recordedByUid',
+          'status'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'type',
+          'category',
+          'transferDirection',
+          'amount',
+          'date',
+          'serviceName',
+          'memberOrPayee',
+          'memberId',
+          'paymentMethod',
+          'receiptNumber',
+          'description',
+          'prayerRequest',
+          'recordedBy',
+          'recordedByRole',
+          'recordedByUid',
+          'status',
+          'actaId',
+          'obligationId',
+          'obligationPeriod',
+          'approvedBy',
+          'approvedByUid',
+          'approvedAt',
+          'voidReason',
+          'voidedBy',
+          'voidedByUid',
+          'voidedAt',
+          'updatedBy',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.type in ['income', 'expense', 'transfer']
+        && (data.type != 'transfer' || (('transferDirection' in data) && data.transferDirection in ['cash_to_bank', 'bank_to_cash']))
+        && (!('transferDirection' in data) || data.transferDirection in ['cash_to_bank', 'bank_to_cash'])
+        && data.category is string && data.category.size() > 0 && data.category.size() <= 80
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000000
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 20
+        && data.recordedBy is string && data.recordedBy.size() > 0 && data.recordedBy.size() <= 120
+        && (!('recordedByRole' in data) || (data.recordedByRole is string && data.recordedByRole.size() <= 80))
+        && (!('memberOrPayee' in data) || (data.memberOrPayee is string && data.memberOrPayee.size() <= 160))
+        && (!('memberId' in data) || (data.memberId is string && data.memberId.size() <= 128))
+        && (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 40))
+        && (!('serviceName' in data) || (data.serviceName is string && data.serviceName.size() <= 160))
+        && (!('receiptNumber' in data) || (data.receiptNumber is string && data.receiptNumber.size() <= 64))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 600))
+        && (!('prayerRequest' in data) || (data.prayerRequest is string && data.prayerRequest.size() <= 500))
+        && (!('actaId' in data) || (data.actaId is string && data.actaId.size() <= 128))
+        && (!('obligationId' in data) || (data.obligationId is string && data.obligationId.size() <= 128))
+        && (!('obligationPeriod' in data) || (data.obligationPeriod is string && data.obligationPeriod.size() <= 10))
+        && (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 120))
+        && (!('approvedByUid' in data) || (data.approvedByUid is string && data.approvedByUid.size() <= 128))
+        && (!('approvedAt' in data) || (data.approvedAt is string && data.approvedAt.size() <= 40))
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 120))
+        && (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() <= 128))
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    match /transactions/{transactionId} {
+      allow read: if isAuthorizedMember();
+
+      // Auxiliares crean movimientos en estado 'pendiente_revision'; Administradores pueden crear 'aprobado' o 'pendiente_revision'
+      allow create: if canWriteTreasury()
+        && isValidId(transactionId)
+        && isValidTransactionBase(request.resource.data)
+        && isNotInClosedPeriod(request.resource.data.date)
+        && request.resource.data.recordedByUid == request.auth.uid
+        && (
+          (isAdmin() && request.resource.data.status in ['aprobado', 'pendiente_revision'])
+          || (!isAdmin() && request.resource.data.status == 'pendiente_revision')
+        );
+
+      allow update: if isAdmin()
+        && isValidId(transactionId)
+        && resource.data.status != 'anulado'
+        && isNotInClosedPeriod(resource.data.date)
+        && isNotInClosedPeriod(request.resource.data.date)
+        && isValidTransactionBase(request.resource.data)
+        && request.resource.data.status in ['aprobado', 'pendiente_revision', 'anulado']
+        && (!('recordedByUid' in resource.data) || request.resource.data.recordedByUid == resource.data.recordedByUid)
+        && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
+        && (
+          resource.data.status != 'pendiente_revision'
+          || request.resource.data.status != 'aprobado'
+          || (
+            request.resource.data.approvedByUid == request.auth.uid
+            && request.resource.data.approvedByUid != resource.data.recordedByUid
+          )
+        )
+        && (
+          request.resource.data.status != 'anulado'
+          || (
+            request.resource.data.voidReason is string
+            && request.resource.data.voidReason.size() >= 5
+            && request.resource.data.voidReason.size() <= 400
+            && request.resource.data.voidedBy is string
+            && request.resource.data.voidedBy.size() > 0
+            && request.resource.data.voidedBy.size() <= 120
+            && request.resource.data.voidedByUid == request.auth.uid
+            && request.resource.data.voidedAt is string
+            && request.resource.data.voidedAt.size() <= 40
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Actas de Conteo (No Permanent Deletion — Admin Soft-Void Only)
+    // =========================================================================
+
+    function isValidActaCreate(data) {
+      return data.keys().hasAll([
+          'serviceName',
+          'date',
+          'auxiliar1',
+          'grandTotal',
+          'recordedByUid'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'serviceName',
+          'date',
+          'auxiliar1',
+          'auxiliar2',
+          'tesorero',
+          'bills',
+          'coins',
+          'transfersAmount',
+          'totalDiezmos',
+          'totalOfrendas',
+          'totalEspeciales',
+          'grandTotal',
+          'discrepancyAmount',
+          'discrepancyReason',
+          'observations',
+          'recordedBy',
+          'recordedByUid',
+          'createdAt',
+          'verified',
+          'status'
+        ])
+        && data.serviceName is string && data.serviceName.size() > 0 && data.serviceName.size() <= 160
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 20
+        && data.auxiliar1 is string && data.auxiliar1.size() <= 120
+        && (!('auxiliar2' in data) || (data.auxiliar2 is string && data.auxiliar2.size() <= 120))
+        && (!('tesorero' in data) || (data.tesorero is string && data.tesorero.size() <= 120))
+        && data.grandTotal is number && data.grandTotal >= 0 && data.grandTotal <= 100000000000
+        && (!('discrepancyAmount' in data) || (data.discrepancyAmount is number && data.discrepancyAmount >= 0 && data.discrepancyAmount <= 100000000000))
+        && (!('discrepancyReason' in data) || (data.discrepancyReason is string && data.discrepancyReason.size() <= 400))
+        && (!('transfersAmount' in data) || (data.transfersAmount is number && data.transfersAmount >= 0 && data.transfersAmount <= 100000000000))
+        && (!('totalDiezmos' in data) || (data.totalDiezmos is number && data.totalDiezmos >= 0))
+        && (!('totalOfrendas' in data) || (data.totalOfrendas is number && data.totalOfrendas >= 0))
+        && (!('totalEspeciales' in data) || (data.totalEspeciales is number && data.totalEspeciales >= 0))
+        && (!('observations' in data) || (data.observations is string && data.observations.size() <= 1000))
+        && (!('recordedBy' in data) || (data.recordedBy is string && data.recordedBy.size() <= 120))
+        && data.recordedByUid == request.auth.uid
+        && (!('status' in data) || data.status == 'activa');
+    }
+
+    match /actasConteo/{actaId} {
+      allow read: if isAuthorizedMember();
+
+      allow create: if canWriteTreasury()
+        && isValidId(actaId)
+        && isValidActaCreate(request.resource.data)
+        && isNotInClosedPeriod(request.resource.data.date);
+
+      // Actas de conteo son inmutables en sus cifras; solo el administrador puede anularlas con motivo
+      allow update: if isAdmin()
+        && isValidId(actaId)
+        && (!('status' in resource.data) || resource.data.status != 'anulada')
+        && isNotInClosedPeriod(resource.data.date)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status',
+          'voidReason',
+          'voidedBy',
+          'voidedByUid',
+          'voidedAt'
+        ])
+        && request.resource.data.status == 'anulada'
+        && request.resource.data.voidReason is string
+        && request.resource.data.voidReason.size() >= 5
+        && request.resource.data.voidReason.size() <= 400
+        && request.resource.data.voidedBy is string
+        && request.resource.data.voidedBy.size() > 0
+        && request.resource.data.voidedBy.size() <= 120
+        && request.resource.data.voidedByUid == request.auth.uid
+        && request.resource.data.voidedAt is string
+        && request.resource.data.voidedAt.size() <= 40;
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Church Members Directory (Authorized Team Only)
+    // =========================================================================
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['fullName'])
+        && data.keys().hasOnly([
+          'id',
+          'fullName',
+          'documentNumber',
+          'phone',
+          'email',
+          'ministry',
+          'active',
+          'notes',
+          'createdAt'
+        ])
+        && data.fullName is string && data.fullName.size() > 0 && data.fullName.size() <= 160
+        && (!('documentNumber' in data) || (data.documentNumber is string && data.documentNumber.size() <= 64))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('ministry' in data) || (data.ministry is string && data.ministry.size() <= 120))
+        && (!('active' in data) || data.active is bool)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40));
+    }
+
+    match /members/{memberId} {
+      allow read: if isAuthorizedMember();
+      allow create, update: if canWriteTreasury()
+        && isValidId(memberId)
+        && isValidMember(request.resource.data);
+      allow delete: if isAdmin() && isValidId(memberId);
+    }
+
+    // =========================================================================
+    // Institutional Configuration (Read by Team, Write by Admin Only)
+    // =========================================================================
+
+    function isValidChurchConfig(data) {
+      return data.keys().hasAll(['churchName'])
+        && data.keys().hasOnly([
+          'churchName',
+          'denomination',
+          'district',
+          'pastorName',
+          'tesoreroName',
+          'auxiliar1Name',
+          'auxiliar2Name',
+          'currency',
+          'tithePercentageToDenomination',
+          'initialCashBalance',
+          'initialBankBalance',
+          'openingBalancesDate',
+          'closedPeriodUntil',
+          'logoUrl',
+          'customCategories',
+          'updatedAt'
+        ])
+        && data.churchName is string && data.churchName.size() > 0 && data.churchName.size() <= 160
+        && (!('denomination' in data) || (data.denomination is string && data.denomination.size() <= 160))
+        && (!('district' in data) || (data.district is string && data.district.size() <= 160))
+        && (!('pastorName' in data) || (data.pastorName is string && data.pastorName.size() <= 120))
+        && (!('tesoreroName' in data) || (data.tesoreroName is string && data.tesoreroName.size() <= 120))
+        && (!('auxiliar1Name' in data) || (data.auxiliar1Name is string && data.auxiliar1Name.size() <= 120))
+        && (!('auxiliar2Name' in data) || (data.auxiliar2Name is string && data.auxiliar2Name.size() <= 120))
+        && (!('currency' in data) || (data.currency is string && data.currency.size() <= 10))
+        && (!('tithePercentageToDenomination' in data) || (data.tithePercentageToDenomination is number && data.tithePercentageToDenomination >= 0 && data.tithePercentageToDenomination <= 100))
+        && (!('initialCashBalance' in data) || data.initialCashBalance is number)
+        && (!('initialBankBalance' in data) || data.initialBankBalance is number)
+        && (!('openingBalancesDate' in data) || (data.openingBalancesDate is string && data.openingBalancesDate.size() <= 20))
+        && (!('closedPeriodUntil' in data) || (data.closedPeriodUntil is string && data.closedPeriodUntil.size() <= 20))
+        && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 500))
+        && (!('customCategories' in data) || (data.customCategories is list && data.customCategories.size() <= 150))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    match /churchConfig/{configId} {
+      allow read: if isAuthorizedMember();
+      allow create, update: if isAdmin()
+        && isValidId(configId)
+        && isValidChurchConfig(request.resource.data);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Fixed Monthly Obligations
+    // =========================================================================
+
+    function isValidObligation(data) {
+      return data.keys().hasAll([
+          'title',
+          'category',
+          'payee',
+          'amount',
+          'dueDay',
+          'remindDaysBefore',
+          'alarmTime',
+          'alarmEnabled',
+          'active'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'title',
+          'category',
+          'payee',
+          'amount',
+          'dueDay',
+          'remindDaysBefore',
+          'alarmTime',
+          'alarmSound',
+          'alarmEnabled',
+          'active',
+          'notes',
+          'lastPaidMonth',
+          'lastPaidDate',
+          'lastPaidAmount',
+          'lastPaidTransactionId',
+          'paidPeriods',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 160
+        && data.category is string && data.category.size() > 0 && data.category.size() <= 64
+        && data.payee is string && data.payee.size() <= 160
+        && data.amount is number && data.amount >= 0 && data.amount <= 100000000000
+        && data.dueDay is number && data.dueDay >= 1 && data.dueDay <= 31
+        && data.remindDaysBefore is number && data.remindDaysBefore >= 0 && data.remindDaysBefore <= 30
+        && data.alarmTime is string && data.alarmTime.size() <= 10
+        && data.alarmEnabled is bool
+        && data.active is bool
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && (!('lastPaidAmount' in data) || (data.lastPaidAmount is number && data.lastPaidAmount >= 0))
+        && (!('paidPeriods' in data) || (data.paidPeriods is list && data.paidPeriods.size() <= 60));
+    }
+
+    match /obligations/{obligationId} {
+      allow read: if isAuthorizedMember();
+      allow create, update: if canWriteTreasury()
+        && isValidId(obligationId)
+        && isValidObligation(request.resource.data);
+      allow delete: if isAdmin() && isValidId(obligationId);
+    }
+
+    // =========================================================================
+    // Annual Budgets (Read by Team, Admin Write Only, Immutable Once Frozen)
+    // =========================================================================
+
+    function isValidBudget(data) {
+      return data.keys().hasAll([
+          'year',
+          'defaultProjectionPercent',
+          'openingBalance',
+          'items'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'year',
+          'defaultProjectionPercent',
+          'openingBalance',
+          'items',
+          'customConcepts',
+          'removedCategoryIds',
+          'isFrozen',
+          'frozenAt',
+          'frozenBy',
+          'frozenByUid',
+          'approvalReference',
+          'lastEditReason',
+          'lastEditedBy',
+          'lastEditedByUid',
+          'lastEditedAt',
+          'revisionCount',
+          'notes',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.year is number && data.year >= 2000 && data.year <= 2100
+        && data.defaultProjectionPercent is number
+        && data.defaultProjectionPercent >= -100 && data.defaultProjectionPercent <= 500
+        && data.openingBalance is number
+        && data.items is map
+        && data.items.size() <= 200
+        && (!('customConcepts' in data)
+          || (data.customConcepts is list && data.customConcepts.size() <= 100))
+        && (!('removedCategoryIds' in data)
+          || (data.removedCategoryIds is list && data.removedCategoryIds.size() <= 150))
+        && (!('isFrozen' in data) || data.isFrozen is bool)
+        && (!('frozenAt' in data) || (data.frozenAt is string && data.frozenAt.size() <= 40))
+        && (!('frozenBy' in data) || (data.frozenBy is string && data.frozenBy.size() <= 120))
+        && (!('frozenByUid' in data) || (data.frozenByUid is string && data.frozenByUid.size() <= 128))
+        && (!('approvalReference' in data) || (data.approvalReference is string && data.approvalReference.size() <= 200))
+        && (!('lastEditReason' in data) || (data.lastEditReason is string && data.lastEditReason.size() <= 400))
+        && (!('lastEditedBy' in data) || (data.lastEditedBy is string && data.lastEditedBy.size() <= 120))
+        && (!('lastEditedByUid' in data) || (data.lastEditedByUid is string && data.lastEditedByUid.size() <= 128))
+        && (!('lastEditedAt' in data) || (data.lastEditedAt is string && data.lastEditedAt.size() <= 40))
+        && (!('revisionCount' in data) || (data.revisionCount is number && data.revisionCount >= 1 && data.revisionCount <= 1000))
+        && (
+          !('isFrozen' in data)
+          || data.isFrozen != true
+          || (
+            data.frozenBy is string && data.frozenBy.size() > 0 && data.frozenBy.size() <= 120
+            && data.frozenByUid is string && data.frozenByUid.size() > 0 && data.frozenByUid.size() <= 128
+            && data.frozenAt is string && data.frozenAt.size() > 0 && data.frozenAt.size() <= 40
+          )
+        )
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 120))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidFrozenBudgetCorrection(oldData, newData) {
+      return ('isFrozen' in oldData)
+        && oldData.isFrozen == true
+        && newData.isFrozen == true
+        && newData.year == oldData.year
+        && newData.lastEditReason is string
+        && newData.lastEditReason.size() >= 5
+        && newData.lastEditReason.size() <= 400
+        && newData.lastEditedBy is string
+        && newData.lastEditedBy.size() > 0
+        && newData.lastEditedBy.size() <= 120
+        && newData.lastEditedByUid == request.auth.uid
+        && newData.lastEditedAt is string
+        && newData.lastEditedAt.size() > 0
+        && newData.lastEditedAt.size() <= 40;
+    }
+
+    match /budgets/{budgetId} {
+      allow read: if isAuthorizedMember();
+      allow create: if isAdmin()
+        && isValidId(budgetId)
+        && isValidBudget(request.resource.data)
+        && (!('isFrozen' in request.resource.data)
+            || request.resource.data.isFrozen != true
+            || request.resource.data.frozenByUid == request.auth.uid);
+      allow update: if isAdmin()
+        && isValidId(budgetId)
+        && isValidBudget(request.resource.data)
+        && (
+          (
+            (!('isFrozen' in resource.data) || resource.data.isFrozen != true)
+            && (!('isFrozen' in request.resource.data)
+                || request.resource.data.isFrozen != true
+                || request.resource.data.frozenByUid == request.auth.uid)
+          )
+          || isValidFrozenBudgetCorrection(resource.data, request.resource.data)
+        );
+      allow delete: if isAdmin()
+        && isValidId(budgetId)
+        && (!('isFrozen' in resource.data) || resource.data.isFrozen != true);
+    }
+
+    // =========================================================================
+    // Cash & Bank Reconciliations (Admin Create & Soft-Void Only — No Deletion)
+    // =========================================================================
+
+    function isValidReconciliation(data) {
+      return data.keys().hasAll([
+          'auditDate',
+          'cutoffDate',
+          'systemCashBalance',
+          'systemBankBalance',
+          'physicalCashTotal',
+          'bankStatementBalance',
+          'adjustedBankBalance',
+          'status'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'auditDate',
+          'cutoffDate',
+          'periodLabel',
+          'systemCashBalance',
+          'systemBankBalance',
+          'bills',
+          'coins',
+          'physicalCashTotal',
+          'cashDifference',
+          'bankStatementBalance',
+          'pendingDeposits',
+          'pendingWithdrawals',
+          'bankAdjustments',
+          'adjustedBankBalance',
+          'bankDifference',
+          'totalDifference',
+          'status',
+          'recordStatus',
+          'voidReason',
+          'voidedBy',
+          'voidedByUid',
+          'voidedAt',
+          'fiscalName',
+          'tesoreroName',
+          'pastorName',
+          'observations',
+          'recordedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.auditDate is string && data.auditDate.size() <= 20
+        && data.cutoffDate is string && data.cutoffDate.size() <= 20
+        && data.systemCashBalance is number
+        && data.systemBankBalance is number
+        && data.physicalCashTotal is number && data.physicalCashTotal >= 0
+        && data.bankStatementBalance is number
+        && data.adjustedBankBalance is number
+        && data.status in ['cuadrado', 'con_diferencia']
+        && (!('recordStatus' in data) || data.recordStatus in ['activa', 'anulada'])
+        && (!('periodLabel' in data) || (data.periodLabel is string && data.periodLabel.size() <= 120))
+        && (!('fiscalName' in data) || (data.fiscalName is string && data.fiscalName.size() <= 120))
+        && (!('tesoreroName' in data) || (data.tesoreroName is string && data.tesoreroName.size() <= 120))
+        && (!('pastorName' in data) || (data.pastorName is string && data.pastorName.size() <= 120))
+        && (!('observations' in data) || (data.observations is string && data.observations.size() <= 1000))
+        && (!('recordedBy' in data) || (data.recordedBy is string && data.recordedBy.size() <= 120));
+    }
+
+    match /reconciliations/{reconciliationId} {
+      allow read: if isAuthorizedMember();
+      allow create: if isAdmin()
+        && isValidId(reconciliationId)
+        && isValidReconciliation(request.resource.data)
+        && (!('recordStatus' in request.resource.data) || request.resource.data.recordStatus == 'activa');
+      // Actas de conciliación no se editan ni borran físicamente; solo el administrador puede anularlas con motivo
+      allow update: if isAdmin()
+        && isValidId(reconciliationId)
+        && (!('recordStatus' in resource.data) || resource.data.recordStatus != 'anulada')
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'recordStatus',
+          'voidReason',
+          'voidedBy',
+          'voidedByUid',
+          'voidedAt',
+          'updatedAt'
+        ])
+        && request.resource.data.recordStatus == 'anulada'
+        && request.resource.data.voidReason is string
+        && request.resource.data.voidReason.size() >= 5
+        && request.resource.data.voidReason.size() <= 400
+        && request.resource.data.voidedBy is string
+        && request.resource.data.voidedBy.size() > 0
+        && request.resource.data.voidedBy.size() <= 120
+        && request.resource.data.voidedByUid == request.auth.uid
+        && request.resource.data.voidedAt is string
+        && request.resource.data.voidedAt.size() <= 40;
+      allow delete: if false;
+    }
+  }
+}

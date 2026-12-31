@@ -1,0 +1,299 @@
+{
+  "entities": {
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Registro financiero de ingreso, egreso o traslado interno Caja-Banco. No se elimina permanentemente; solo puede anularse con motivo.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["income", "expense", "transfer"], "description": "Tipo de transacción" },
+        "category": { "type": "string", "maxLength": 80, "description": "Categoría eclesiástica o de traslado" },
+        "transferDirection": { "type": "string", "enum": ["cash_to_bank", "bank_to_cash"], "description": "Dirección del traslado interno" },
+        "amount": { "type": "number", "description": "Monto de la transacción (> 0)" },
+        "date": { "type": "string", "maxLength": 20, "description": "Fecha del movimiento YYYY-MM-DD" },
+        "serviceName": { "type": "string", "maxLength": 160, "description": "Culto o actividad de la iglesia" },
+        "memberOrPayee": { "type": "string", "maxLength": 160, "description": "Nombre de feligrés, proveedor o cuenta" },
+        "memberId": { "type": "string", "maxLength": 128, "description": "ID persistente del feligrés en el directorio" },
+        "paymentMethod": { "type": "string", "maxLength": 40, "description": "Forma de pago (efectivo, transferencia, etc.)" },
+        "receiptNumber": { "type": "string", "maxLength": 64, "description": "Número consecutivo de recibo, sobre, factura o traslado" },
+        "description": { "type": "string", "maxLength": 600, "description": "Detalle del movimiento" },
+        "prayerRequest": { "type": "string", "maxLength": 500, "description": "Petición de oración escrita en el sobre" },
+        "recordedBy": { "type": "string", "maxLength": 120, "description": "Nombre del auxiliar o tesorero" },
+        "recordedByRole": { "type": "string", "maxLength": 80, "description": "Rol oficial de quien registró" },
+        "recordedByUid": { "type": "string", "maxLength": 128, "description": "UID de usuario de Firebase Authentication" },
+        "status": { "type": "string", "enum": ["aprobado", "pendiente_revision", "anulado"], "description": "Estado contable del movimiento" },
+        "actaId": { "type": "string", "maxLength": 128, "description": "ID del acta de conteo si aplica" },
+        "obligationId": { "type": "string", "maxLength": 128, "description": "ID de la obligación fija vinculada si el egreso paga una obligación" },
+        "obligationPeriod": { "type": "string", "maxLength": 10, "description": "Período YYYY-MM de la obligación pagada" },
+        "approvedBy": { "type": "string", "maxLength": 120, "description": "Administrador que aprobó un movimiento pendiente" },
+        "approvedByUid": { "type": "string", "maxLength": 128, "description": "UID del administrador que aprobó" },
+        "approvedAt": { "type": "string", "maxLength": 40, "description": "Fecha ISO de aprobación" },
+        "voidReason": { "type": "string", "maxLength": 400, "description": "Motivo obligatorio cuando el movimiento fue anulado" },
+        "voidedBy": { "type": "string", "maxLength": 120, "description": "Nombre del administrador que anuló" },
+        "voidedByUid": { "type": "string", "maxLength": 128, "description": "UID del administrador que anuló" },
+        "voidedAt": { "type": "string", "maxLength": 40, "description": "Fecha y hora ISO de anulación" },
+        "updatedBy": { "type": "string", "maxLength": 120, "description": "Último responsable en editar" },
+        "updatedByUid": { "type": "string", "maxLength": 128, "description": "UID del último responsable en editar" },
+        "createdAt": { "type": "string", "maxLength": 40, "description": "Fecha y hora de creación ISO" },
+        "updatedAt": { "type": "string", "maxLength": 40, "description": "Fecha y hora de actualización ISO" }
+      },
+      "required": ["type", "category", "amount", "date", "recordedBy", "recordedByUid", "status"]
+    },
+    "ActaConteo": {
+      "title": "ActaConteo",
+      "description": "Acta de arqueo y conteo de ofrendas realizada por auxiliares y tesorero al finalizar el culto.",
+      "type": "object",
+      "properties": {
+        "serviceName": { "type": "string", "maxLength": 160, "description": "Nombre del culto" },
+        "date": { "type": "string", "maxLength": 20, "description": "Fecha del culto YYYY-MM-DD" },
+        "auxiliar1": { "type": "string", "maxLength": 120, "description": "Nombre del primer auxiliar que contó" },
+        "auxiliar2": { "type": "string", "maxLength": 120, "description": "Nombre del segundo auxiliar que contó" },
+        "tesorero": { "type": "string", "maxLength": 120, "description": "Nombre del tesorero que supervisó" },
+        "bills": { "type": "object", "description": "Desglose por denominación de billetes" },
+        "coins": { "type": "object", "description": "Desglose por denominación de monedas" },
+        "transfersAmount": { "type": "number", "description": "Monto recaudado por transferencias/banco" },
+        "totalDiezmos": { "type": "number", "description": "Total registrado en sobres de diezmo" },
+        "totalOfrendas": { "type": "number", "description": "Total de ofrendas sueltas de alfolí" },
+        "totalEspeciales": { "type": "number", "description": "Total de ofrendas pro-templo o misiones" },
+        "grandTotal": { "type": "number", "description": "Total general del conteo" },
+        "discrepancyAmount": { "type": "number", "description": "Diferencia absoluta entre lo contado y lo distribuido por conceptos" },
+        "discrepancyReason": { "type": "string", "maxLength": 400, "description": "Justificación obligatoria cuando existe diferencia de arqueo" },
+        "observations": { "type": "string", "maxLength": 1000, "description": "Novedades u observaciones del arqueo" },
+        "recordedBy": { "type": "string", "maxLength": 120, "description": "Responsable del registro" },
+        "recordedByUid": { "type": "string", "maxLength": 128, "description": "UID de quien registró el acta" },
+        "verified": { "type": "boolean", "description": "Indicador de verificación" },
+        "status": { "type": "string", "enum": ["activa", "anulada"], "description": "Estado del acta de conteo" },
+        "voidReason": { "type": "string", "maxLength": 400, "description": "Motivo obligatorio si el acta fue anulada" },
+        "voidedBy": { "type": "string", "maxLength": 120, "description": "Administrador que anuló el acta" },
+        "voidedByUid": { "type": "string", "maxLength": 128, "description": "UID de quien anuló el acta" },
+        "voidedAt": { "type": "string", "maxLength": 40, "description": "Fecha ISO de anulación" },
+        "createdAt": { "type": "string", "maxLength": 40, "description": "Fecha de registro ISO" }
+      },
+      "required": ["serviceName", "date", "auxiliar1", "grandTotal", "recordedByUid"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Miembro o feligrés de la iglesia para registro de diezmos y constancias.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string", "maxLength": 160, "description": "Nombre y apellidos completos" },
+        "documentNumber": { "type": "string", "maxLength": 64, "description": "Identificación o cédula" },
+        "phone": { "type": "string", "maxLength": 40, "description": "Teléfono de contacto" },
+        "email": { "type": "string", "maxLength": 160, "description": "Correo electrónico" },
+        "ministry": { "type": "string", "maxLength": 120, "description": "Ministerio al que pertenece" },
+        "active": { "type": "boolean", "description": "Estado activo en membresía" },
+        "notes": { "type": "string", "maxLength": 500, "description": "Notas pastorales o administrativas" },
+        "createdAt": { "type": "string", "maxLength": 40, "description": "Fecha de registro" }
+      },
+      "required": ["fullName"]
+    },
+    "ChurchConfig": {
+      "title": "ChurchConfig",
+      "description": "Configuración institucional de la iglesia, saldos iniciales y cierre de período.",
+      "type": "object",
+      "properties": {
+        "churchName": { "type": "string", "maxLength": 160, "description": "Nombre oficial de la congregación" },
+        "denomination": { "type": "string", "maxLength": 160, "description": "Denominación o misión eclesiástica" },
+        "district": { "type": "string", "maxLength": 160, "description": "Distrito, presbiterio o zona" },
+        "pastorName": { "type": "string", "maxLength": 120, "description": "Pastor titular" },
+        "tesoreroName": { "type": "string", "maxLength": 120, "description": "Tesorero principal" },
+        "auxiliar1Name": { "type": "string", "maxLength": 120, "description": "Auxiliar 1 de tesorería" },
+        "auxiliar2Name": { "type": "string", "maxLength": 120, "description": "Auxiliar 2 de tesorería" },
+        "currency": { "type": "string", "maxLength": 10, "description": "Moneda oficial de la iglesia" },
+        "tithePercentageToDenomination": { "type": "number", "description": "Porcentaje diezmo de diezmos a sede nacional" },
+        "initialCashBalance": { "type": "number", "description": "Saldo inicial en efectivo al iniciar operación" },
+        "initialBankBalance": { "type": "number", "description": "Saldo inicial en banco al iniciar operación" },
+        "openingBalancesDate": { "type": "string", "maxLength": 20, "description": "Fecha de corte de saldos iniciales YYYY-MM-DD" },
+        "closedPeriodUntil": { "type": "string", "maxLength": 20, "description": "Fecha límite de cierre contable YYYY-MM-DD" },
+        "logoUrl": { "type": "string", "maxLength": 500, "description": "URL o ruta del logotipo" },
+        "customCategories": { "type": "array", "description": "Catálogo editable de categorías de ingresos y egresos" },
+        "updatedAt": { "type": "string", "maxLength": 40, "description": "Última actualización" }
+      },
+      "required": ["churchName"]
+    },
+    "AuthorizedUser": {
+      "title": "AuthorizedUser",
+      "description": "Lista blanca de correos electrónicos autorizados y su rol en tesorería (gestionada exclusivamente por administradores).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160, "description": "Correo electrónico normalizado en minúsculas" },
+        "email": { "type": "string", "maxLength": 160, "description": "Correo electrónico autorizado" },
+        "displayName": { "type": "string", "maxLength": 120, "description": "Nombre completo del usuario autorizado" },
+        "phone": { "type": "string", "maxLength": 40, "description": "Teléfono o WhatsApp de contacto del integrante" },
+        "roleId": { "type": "string", "enum": ["tesorero", "auxiliar1", "auxiliar2", "pastor", "revisor"], "description": "Identificador de rol" },
+        "roleName": { "type": "string", "maxLength": 80, "description": "Nombre legible del rol" },
+        "isAdmin": { "type": "boolean", "description": "Indica si tiene privilegios de administración" },
+        "active": { "type": "boolean", "description": "Indica si el acceso está habilitado" },
+        "addedBy": { "type": "string", "maxLength": 160, "description": "Administrador que autorizó la cuenta" },
+        "createdAt": { "type": "string", "maxLength": 40, "description": "Fecha de alta ISO" },
+        "updatedAt": { "type": "string", "maxLength": 40, "description": "Fecha de actualización ISO" }
+      },
+      "required": ["email", "displayName", "roleId", "roleName", "isAdmin", "active"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Registro inmutable (solo inserción) de auditoría para acciones críticas de tesorería.",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "maxLength": 64, "description": "Tipo de evento auditado" },
+        "entityType": { "type": "string", "enum": ["transaction", "acta", "reconciliation", "config", "authorizedUser", "budget", "member", "obligation"], "description": "Entidad afectada" },
+        "entityId": { "type": "string", "maxLength": 160, "description": "ID del registro afectado" },
+        "summary": { "type": "string", "maxLength": 400, "description": "Resumen legible del cambio" },
+        "reason": { "type": "string", "maxLength": 400, "description": "Motivo documentado (obligatorio en anulaciones)" },
+        "beforeData": { "type": "string", "maxLength": 1500, "description": "Instantánea JSON previa" },
+        "afterData": { "type": "string", "maxLength": 1500, "description": "Instantánea JSON posterior" },
+        "actorName": { "type": "string", "maxLength": 120, "description": "Nombre del usuario que ejecutó la acción" },
+        "actorEmail": { "type": "string", "maxLength": 160, "description": "Correo del usuario" },
+        "actorRole": { "type": "string", "maxLength": 80, "description": "Rol del usuario" },
+        "actorUid": { "type": "string", "maxLength": 128, "description": "UID de Firebase Auth del autor" },
+        "createdAt": { "type": "string", "maxLength": 40, "description": "Fecha y hora ISO del cliente" },
+        "serverCreatedAt": { "type": "string", "description": "Marca de tiempo autoritativa del servidor Firestore (serverTimestamp)" }
+      },
+      "required": ["action", "entityType", "entityId", "summary", "actorName", "actorEmail", "actorRole", "actorUid", "createdAt", "serverCreatedAt"]
+    },
+    "ReceiptCounter": {
+      "title": "ReceiptCounter",
+      "description": "Contador atómico y estrictamente creciente de consecutivos ING-XXXX, EGR-XXXX y TRL-XXXX.",
+      "type": "object",
+      "properties": {
+        "lastIncomeNumber": { "type": "number", "description": "Último consecutivo asignado a ingresos" },
+        "lastExpenseNumber": { "type": "number", "description": "Último consecutivo asignado a egresos" },
+        "lastTransferNumber": { "type": "number", "description": "Último consecutivo asignado a traslados internos" },
+        "updatedAt": { "type": "string", "maxLength": 40, "description": "Última actualización ISO" }
+      },
+      "required": ["lastIncomeNumber", "lastExpenseNumber", "updatedAt"]
+    },
+    "Obligation": {
+      "title": "Obligation",
+      "description": "Compromiso o gasto fijo mensual de la iglesia con recordatorio y alarma sonora.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 160, "description": "Nombre del gasto fijo mensual" },
+        "category": { "type": "string", "maxLength": 64, "description": "Categoría de egreso asociada" },
+        "payee": { "type": "string", "maxLength": 160, "description": "Beneficiario o proveedor" },
+        "amount": { "type": "number", "description": "Monto mensual estimado o fijo" },
+        "dueDay": { "type": "number", "description": "Día del mes de vencimiento (1-31)" },
+        "remindDaysBefore": { "type": "number", "description": "Días de anticipación para activar la alarma (0-30)" },
+        "alarmTime": { "type": "string", "maxLength": 10, "description": "Hora local de la alarma (HH:MM)" },
+        "alarmSound": { "type": "string", "enum": ["campana", "alarma_clasica", "pulso_suave"], "description": "Tono de alarma sonora" },
+        "alarmEnabled": { "type": "boolean", "description": "Indica si la alarma está habilitada" },
+        "active": { "type": "boolean", "description": "Indica si la obligación fija está vigente" },
+        "notes": { "type": "string", "maxLength": 500, "description": "Referencia de cuenta, contrato u observaciones" },
+        "lastPaidMonth": { "type": "string", "maxLength": 10, "description": "Último mes pagado YYYY-MM" },
+        "lastPaidDate": { "type": "string", "maxLength": 20, "description": "Última fecha de pago YYYY-MM-DD" },
+        "lastPaidAmount": { "type": "number", "description": "Último monto pagado" },
+        "lastPaidTransactionId": { "type": "string", "maxLength": 128, "description": "ID del egreso generado al pagar" },
+        "paidPeriods": { "type": "array", "description": "Historial de períodos YYYY-MM pagados" },
+        "createdBy": { "type": "string", "maxLength": 120, "description": "Nombre del responsable que creó el registro" },
+        "createdAt": { "type": "string", "maxLength": 40, "description": "Fecha de creación ISO" },
+        "updatedAt": { "type": "string", "maxLength": 40, "description": "Fecha de actualización ISO" }
+      },
+      "required": ["title", "category", "payee", "amount", "dueDay", "remindDaysBefore", "alarmTime", "alarmEnabled", "active"]
+    },
+    "AnnualBudget": {
+      "title": "AnnualBudget",
+      "description": "Presupuesto anual por rubros de ingresos y egresos con proyección mensual y seguimiento.",
+      "type": "object",
+      "properties": {
+        "year": { "type": "number", "description": "Año fiscal del presupuesto (ej. 2026)" },
+        "defaultProjectionPercent": { "type": "number", "description": "Porcentaje base de proyección" },
+        "openingBalance": { "type": "number", "description": "Saldo inicial o anterior en caja" },
+        "items": { "type": "object", "description": "Mapa de presupuestos anuales por categoría" },
+        "customConcepts": { "type": "array", "description": "Conceptos de ingresos o egresos creados específicamente en este año fiscal" },
+        "removedCategoryIds": { "type": "array", "description": "IDs de categorías excluidas del presupuesto de este año fiscal" },
+        "isFrozen": { "type": "boolean", "description": "Indica si el presupuesto fue aprobado por la junta directiva y bloqueado permanentemente" },
+        "frozenAt": { "type": "string", "maxLength": 40, "description": "Fecha y hora ISO en que se aprobó y congeló el presupuesto" },
+        "frozenBy": { "type": "string", "maxLength": 120, "description": "Nombre del administrador que aprobó y congeló el presupuesto" },
+        "frozenByUid": { "type": "string", "maxLength": 128, "description": "UID de Firebase Auth de quien congeló el presupuesto" },
+        "approvalReference": { "type": "string", "maxLength": 200, "description": "Referencia del acta o resolución de la junta directiva" },
+        "lastEditReason": { "type": "string", "maxLength": 400, "description": "Motivo obligatorio auditado cuando un administrador corrige un presupuesto congelado" },
+        "lastEditedBy": { "type": "string", "maxLength": 120, "description": "Nombre del administrador que realizó la última corrección" },
+        "lastEditedByUid": { "type": "string", "maxLength": 128, "description": "UID de Firebase Auth del administrador que realizó la corrección" },
+        "lastEditedAt": { "type": "string", "maxLength": 40, "description": "Fecha y hora ISO de la última corrección administrativa" },
+        "revisionCount": { "type": "number", "description": "Número de versión/revisión guardada del presupuesto" },
+        "notes": { "type": "string", "maxLength": 500, "description": "Observaciones del presupuesto anual" },
+        "updatedBy": { "type": "string", "maxLength": 120, "description": "Responsable de la última edición" },
+        "updatedAt": { "type": "string", "maxLength": 40, "description": "Fecha de actualización ISO" }
+      },
+      "required": ["year", "defaultProjectionPercent", "openingBalance", "items"]
+    },
+    "CashBankReconciliation": {
+      "title": "CashBankReconciliation",
+      "description": "Acta de arqueo físico de caja y conciliación bancaria para auditoría del fiscal y tesorería (sin borrado físico; solo anulación por administrador).",
+      "type": "object",
+      "properties": {
+        "auditDate": { "type": "string", "maxLength": 20, "description": "Fecha de realización del arqueo YYYY-MM-DD" },
+        "cutoffDate": { "type": "string", "maxLength": 20, "description": "Fecha de corte contable YYYY-MM-DD" },
+        "periodLabel": { "type": "string", "maxLength": 120, "description": "Nombre o período de la auditoría" },
+        "systemCashBalance": { "type": "number", "description": "Saldo en libros de caja efectivo al corte" },
+        "systemBankBalance": { "type": "number", "description": "Saldo en libros de bancos al corte" },
+        "bills": { "type": "object", "description": "Conteo físico por denominación de billetes" },
+        "coins": { "type": "object", "description": "Conteo físico por denominación de monedas" },
+        "physicalCashTotal": { "type": "number", "description": "Total efectivo físico contado" },
+        "cashDifference": { "type": "number", "description": "Diferencia de caja (físico - libros)" },
+        "bankStatementBalance": { "type": "number", "description": "Saldo según extracto bancario" },
+        "pendingDeposits": { "type": "number", "description": "Consignaciones en tránsito" },
+        "pendingWithdrawals": { "type": "number", "description": "Pagos o cheques en tránsito" },
+        "bankAdjustments": { "type": "number", "description": "Ajustes bancarios o comisiones" },
+        "adjustedBankBalance": { "type": "number", "description": "Saldo bancario conciliado" },
+        "bankDifference": { "type": "number", "description": "Diferencia bancaria (conciliado - libros)" },
+        "totalDifference": { "type": "number", "description": "Diferencia neta total de auditoría" },
+        "status": { "type": "string", "enum": ["cuadrado", "con_diferencia"], "description": "Resultado de la conciliación" },
+        "recordStatus": { "type": "string", "enum": ["activa", "anulada"], "description": "Estado del acta (activa o anulada)" },
+        "voidReason": { "type": "string", "maxLength": 400, "description": "Motivo obligatorio si el acta fue anulada" },
+        "voidedBy": { "type": "string", "maxLength": 120, "description": "Administrador que anuló" },
+        "voidedByUid": { "type": "string", "maxLength": 128, "description": "UID de quien anuló" },
+        "voidedAt": { "type": "string", "maxLength": 40, "description": "Fecha ISO de anulación" },
+        "fiscalName": { "type": "string", "maxLength": 120, "description": "Nombre del fiscal o revisor" },
+        "tesoreroName": { "type": "string", "maxLength": 120, "description": "Nombre del tesorero" },
+        "pastorName": { "type": "string", "maxLength": 120, "description": "Nombre del pastor" },
+        "observations": { "type": "string", "maxLength": 1000, "description": "Notas y hallazgos de la auditoría" },
+        "recordedBy": { "type": "string", "maxLength": 120, "description": "Responsable del registro" },
+        "createdAt": { "type": "string", "maxLength": 40, "description": "Fecha de creación ISO" },
+        "updatedAt": { "type": "string", "maxLength": 40, "description": "Fecha de actualización ISO" }
+      },
+      "required": ["auditDate", "cutoffDate", "systemCashBalance", "systemBankBalance", "physicalCashTotal", "bankStatementBalance", "adjustedBankBalance", "status"]
+    }
+  },
+  "firestore": {
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Colección de ingresos, egresos y traslados internos Caja-Banco (sin borrado físico; solo anulación por administrador)"
+    },
+    "/actasConteo/{actaId}": {
+      "schema": { "$ref": "#/entities/ActaConteo" },
+      "description": "Colección de actas de conteo y arqueo de cultos (sin borrado físico)"
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Directorio de miembros y feligreses de la congregación"
+    },
+    "/churchConfig/{configId}": {
+      "schema": { "$ref": "#/entities/ChurchConfig" },
+      "description": "Datos institucionales, saldos iniciales y cierre de período"
+    },
+    "/authorizedUsers/{emailId}": {
+      "schema": { "$ref": "#/entities/AuthorizedUser" },
+      "description": "Lista blanca de correos electrónicos autorizados y roles de tesorería"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Bitácora inmutable de auditoría de movimientos y cambios administrativos"
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/ReceiptCounter" },
+      "description": "Contadores atómicos para consecutivos de ingresos, egresos y traslados"
+    },
+    "/obligations/{obligationId}": {
+      "schema": { "$ref": "#/entities/Obligation" },
+      "description": "Obligaciones y gastos fijos mensuales con recordatorios y alarmas"
+    },
+    "/budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/AnnualBudget" },
+      "description": "Presupuestos anuales de ingresos y egresos y seguimiento de ejecución"
+    },
+    "/reconciliations/{reconciliationId}": {
+      "schema": { "$ref": "#/entities/CashBankReconciliation" },
+      "description": "Actas de arqueo de caja física y conciliación bancaria para auditoría fiscal (sin borrado físico)"
+    }
+  }
+}
